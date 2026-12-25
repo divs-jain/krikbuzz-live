@@ -32,8 +32,23 @@ Needs Node 24 and PostgreSQL 17 from [Postgres.app](https://postgresapp.com) (fr
 cp .env.example .env          # then set DATABASE_URL=postgresql://<your-mac-username>@localhost:5432/krikbuzz
 npm install                   # installs server and client packages
 npm run migrate               # creates the tables
-npm test                      # runs the tests
 ```
+
+4. Set `JWT_SECRET` in `.env` (at least 32 characters, see `.env.example`).
+5. Create the admin: set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env`, then `npm run seed:admin`.
+
+### Tests
+
+Tests use their own local database, `krikbuzz_test`, and empty its tables on every run.
+
+```bash
+/Applications/Postgres.app/Contents/Versions/17/bin/createdb krikbuzz_test   # once
+npm test
+```
+
+`npm test` sets `DATABASE_URL` and a test-only `JWT_SECRET` itself, so `.env` is not used.
+`test/helpers.js` refuses to run unless the database host is local **and** the name ends in
+`_test`, so tests can never touch Supabase.
 
 Run in development (two terminals):
 
@@ -75,7 +90,27 @@ No tables need to be created by hand: the server runs the migrations every time 
 6. Never add a payment method. Without one, going over a free limit suspends the service
    instead of charging.
 
+5b. Also set `JWT_SECRET` (a different random value from your local one).
+
 Check: `https://<your-app>.onrender.com/api/health` returns `{"status":"ok"}`.
+
+### Create the admin on Supabase
+
+Render's free plan has no shell, so run the admin script **from your laptop**, connected to
+Supabase:
+
+1. Create `.env.supabase` in the project root (git ignores it, like every `.env.*` file):
+   ```
+   DATABASE_URL=<Supabase session pooler string>
+   DATABASE_SSL=true
+   ADMIN_EMAIL=<admin email>
+   ADMIN_PASSWORD=<strong password>
+   ```
+2. Run `ENV_FILE=.env.supabase npm run seed:admin`. It prints the database host it wrote to;
+   check that it is the `pooler.supabase.com` host.
+3. Log in as the admin on the live site, then delete `.env.supabase`.
+
+Running it again is safe: an existing user with that email becomes admin with the new password.
 
 ### 3. Keep it awake: UptimeRobot
 
@@ -100,11 +135,36 @@ stored:
   It never asks for `since=0`.
 - HTTP responses over 1 KB are gzip-compressed.
 
+### Auth
+
+- Passwords are hashed with Node's built-in `crypto.scrypt` (async, so it never delays live
+  balls), with a random salt per user, and stored as `salt:hash`. The hash is never sent out.
+- Emails are trimmed and stored lowercase. The database rejects uppercase emails.
+- The token (JWT, 7 days) holds only the user id. The role is read from the database on every
+  request, so removing an admin role takes effect at once.
+- Signup never reads `role`; the database default makes every new user a `fan`.
+- Duplicate signups are caught by the database `UNIQUE` constraint (returns 409), which also works
+  when two signups arrive at the same moment.
+- Login gives one message for a wrong email and a wrong password, so nobody can find out which
+  emails have accounts.
+- The web app keeps the token in `localStorage` so a reload keeps you logged in. Trade-off: if
+  someone ran their own script on our page, they could read it. Acceptable for this demo.
+
+| Route | Success | Errors |
+|---|---|---|
+| `POST /api/auth/signup` | 201 `{token, user}` | 400 bad input, 409 email taken |
+| `POST /api/auth/login` | 200 `{token, user}` | 400 bad input, 401 wrong email or password |
+| `GET /api/auth/me` | 200 `{user}` | 401 no or bad token |
+| `POST /api/matches/:id/simulate` | admin only | 401 no or bad token, 403 not admin |
+
+`user` is always `{id, email, name, role}`. Every error is `{"error": "<message>"}`.
+
 ## Assumptions
 
 - Format: 5 overs per innings, 2 innings per loop, a ball about every 2.5 s with no pauses.
 - Predictions: "3 points for the next one" is read as **either neighbouring bucket**
   (`0-5` ↔ `6-10` ↔ `11+`). Predicting `0-5` when the over made `11+` scores 0.
+- Signup returns 201 (a new user was created); login returns 200.
 - If the database is ever moved, the data and the `seq` value are copied so `seq` continues.
 
 ## Free-plan limits

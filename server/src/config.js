@@ -4,9 +4,15 @@
 
 import { existsSync } from 'node:fs';
 
-const envFile = new URL('../../.env', import.meta.url);
+// ENV_FILE picks another file in the project root, e.g. ENV_FILE=.env.supabase for the admin script.
+// Values already set in the shell win over values in the file.
+const envFileName = process.env.ENV_FILE || '.env';
+const envFile = new URL(`../../${envFileName}`, import.meta.url);
 if (existsSync(envFile)) {
-  process.loadEnvFile(envFile); // built into Node: copies .env lines into process.env
+  process.loadEnvFile(envFile); // built into Node: copies the file's lines into process.env
+} else if (process.env.ENV_FILE) {
+  console.error(`ENV_FILE=${envFileName} was given, but that file does not exist in the project root.`);
+  process.exit(1);
 }
 
 function required(name) {
@@ -22,8 +28,9 @@ export const config = {
   port: Number(process.env.PORT) || 3000,
   databaseUrl: required('DATABASE_URL'),
   databaseSsl: process.env.DATABASE_SSL === 'true',
-  // Optional until later steps. Code that needs them checks for an empty value.
+  // Required by the server (index.js checks it), not by scripts like seed-admin.
   jwtSecret: process.env.JWT_SECRET || '',
+  // Optional until step 7. Code that needs them checks for an empty value.
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   groqApiKey: process.env.GROQ_API_KEY || '',
 };

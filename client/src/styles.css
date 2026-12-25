@@ -1,0 +1,93 @@
+/* Mobile-first: these styles are for phones. Wider screens just get a centred column. */
+
+* {
+  box-sizing: border-box; /* width includes padding, so inputs never overflow */
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 16px; /* 16px stops iPhones from zooming into inputs */
+  line-height: 1.5;
+  color: #1a1a1a;
+  background: #f6f7f9;
+}
+
+.page {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+
+h1 {
+  font-size: 1.6rem;
+  margin: 0 0 16px;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+}
+
+label {
+  font-weight: 600;
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+
+input {
+  width: 100%;
+  font-size: 1rem;
+  padding: 12px;
+  border: 1px solid #8a8f98;
+  border-radius: 8px;
+  background: #fff;
+}
+
+button {
+  min-height: 48px; /* big enough to tap with a thumb */
+  margin-top: 20px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  background: #0b6e4f;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+button.link {
+  min-height: 44px;
+  margin: 0;
+  padding: 0 4px;
+  color: #0b6e4f;
+  background: none;
+  text-decoration: underline;
+}
+
+/* A clear outline for keyboard users */
+input:focus-visible,
+button:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.hint {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  color: #4b5563;
+}
+
+.error {
+  margin: 16px 0 0;
+  padding: 12px;
+  border-radius: 8px;
+  color: #8b1111;
+  background: #fde8e8;
+  border: 1px solid #f3b4b4;
+}

@@ -85,6 +85,8 @@ with **no pauses** between overs, innings or loops, so there is always a ball wi
 ### Balls and realtime
 - Save a ball to the database first, then send it to fans. It must reach every fan within 1 second.
 - `seq` never resets, even when the match loops or the server restarts.
+- Id columns use `INTEGER GENERATED ALWAYS AS IDENTITY`, never `BIGSERIAL`/`BIGINT`: `pg` returns
+  BIGINT as a string, and `seq` must be a JSON integer. This includes `balls.seq`.
 - `run_no` counts the loops of the match. Store it with balls and predictions.
 - On connect: start listening for live balls first and hold them, send missed balls from the
   database, send the held balls, then go live. Skip any ball with `seq <= lastSent`.
@@ -96,7 +98,11 @@ with **no pauses** between overs, innings or loops, so there is always a ball wi
 - Example: 20 runs from 17 legal balls is 2.5 overs and a run rate of 7.06.
 
 ### Auth
-- Hash passwords. Roles are `fan` and `admin`, checked on the server.
+- Hash passwords with async `crypto.scrypt` (never `scryptSync`, which would block live balls).
+  Never return the hash. Store emails in lowercase.
+- Roles are `fan` and `admin`, checked on the server. The token holds only the user id; the role
+  is read from the database on every request.
+- `requireAdmin` is written by the user, not by Claude. Review it when asked.
 - Signup always creates a `fan` and ignores any `role` sent by the user. Create the admin with a seed script.
 
 ### Predictions
@@ -148,7 +154,12 @@ with **no pauses** between overs, innings or loops, so there is always a ball wi
 9. Extras: innings summary with 3 highlights, offline scorecard (PWA), voice ask, wicket
    notifications, Redis across 2 servers
 
+Step 6 also adds login limiting: count only failed logins, per email and IP together, so many
+users behind one IP are not blocked.
+
 Also needed: contract tests for every route above, and a README with setup, design and assumptions.
+Tests use a separate local database and refuse to run unless the host is local and the database
+name ends in `_test`. They never touch Supabase.
 
 ## Walkthrough questions to prepare
 

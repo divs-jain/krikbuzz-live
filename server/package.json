@@ -6,11 +6,13 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "migrate": "node src/db/migrate-cli.js",
-    "test": "node --test"
+    "test": "DATABASE_URL=postgresql://localhost:5432/krikbuzz_test JWT_SECRET=test-secret-only-for-local-tests-0123456789 node --test --test-concurrency=1 \"test/**/*.test.js\"",
+    "seed:admin": "node src/scripts/seed-admin.js"
   },
   "dependencies": {
     "compression": "^1.8.2",
     "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1"
   }
 }

@@ -1,29 +1,60 @@
-// Step 1 page: asks the server /api/health and shows the answer.
-// It proves the browser -> server connection works, locally and on Render.
+// Chooses which screen to show. No router library: one "view" variable decides.
 import { useEffect, useState } from 'react';
+import { api, getToken, clearToken } from './api.js';
+import LoginPage from './LoginPage.jsx';
+import SignupPage from './SignupPage.jsx';
 
 export default function App() {
-  // 'loading' | 'ok' | 'error'
-  const [status, setStatus] = useState('loading');
+  // view: 'loading' | 'login' | 'signup' | 'home'
+  const [view, setView] = useState(getToken() ? 'loading' : 'login');
+  const [user, setUser] = useState(null);
 
+  // On page load: if a token is saved, ask the server who it belongs to.
   useEffect(() => {
-    fetch('/api/health')
-      .then((res) => res.json())
-      .then((data) => setStatus(data.status === 'ok' ? 'ok' : 'error'))
-      .catch(() => setStatus('error'));
+    if (!getToken()) return;
+    api('/api/auth/me')
+      .then((data) => {
+        setUser(data.user);
+        setView('home');
+      })
+      .catch(() => {
+        clearToken(); // expired or invalid: log in again
+        setView('login');
+      });
   }, []); // [] = run once, when the page first appears
 
-  const text = {
-    loading: 'Checking server…',
-    ok: 'Server: ok',
-    error: 'Server: not reachable',
-  }[status];
+  function handleLoggedIn(newUser) {
+    setUser(newUser);
+    setView('home');
+  }
+
+  function handleLogout() {
+    clearToken();
+    setUser(null);
+    setView('login');
+  }
+
+  if (view === 'loading') {
+    return (
+      <main className="page">
+        <p role="status">Loading…</p>
+      </main>
+    );
+  }
+  if (view === 'signup') {
+    return <SignupPage onLoggedIn={handleLoggedIn} onShowLogin={() => setView('login')} />;
+  }
+  if (view === 'login') {
+    return <LoginPage onLoggedIn={handleLoggedIn} onShowSignup={() => setView('signup')} />;
+  }
 
   return (
-    <main style={{ fontFamily: 'system-ui, sans-serif', padding: 16 }}>
+    <main className="page">
       <h1>Krikbuzz Live</h1>
-      {/* role="status" makes screen readers announce the text when it changes */}
-      <p role="status">{text}</p>
+      <p>
+        Logged in as <strong>{user.name}</strong> ({user.role})
+      </p>
+      <button type="button" onClick={handleLogout}>Log out</button>
     </main>
   );
 }

@@ -5,6 +5,12 @@ import { config } from './config.js';
 import { runMigrations } from './db/migrate.js';
 import { createApp } from './app.js';
 
+// Tokens signed with a short or missing secret are easy to fake, so refuse to start.
+if (config.jwtSecret.length < 32) {
+  console.error('JWT_SECRET must be set and at least 32 characters long.');
+  process.exit(1);
+}
+
 try {
   await runMigrations();
 } catch (err) {

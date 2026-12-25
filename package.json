@@ -2,13 +2,17 @@
   "name": "krikbuzz-live",
   "private": true,
   "type": "module",
-  "workspaces": ["server", "client"],
+  "workspaces": [
+    "server",
+    "client"
+  ],
   "scripts": {
     "dev:server": "npm run dev -w server",
     "dev:client": "npm run dev -w client",
     "build": "npm run build -w client",
     "start": "npm run start -w server",
     "migrate": "npm run migrate -w server",
-    "test": "npm test -w server"
+    "test": "npm test -w server",
+    "seed:admin": "npm run seed:admin -w server"
   }
 }
