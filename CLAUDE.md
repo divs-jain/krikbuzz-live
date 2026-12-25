@@ -23,6 +23,8 @@ The full problem statement is in `PROBLEM.md`. Read it before starting. If this 
 - Hosting: one Render free web service runs the API, WebSocket, simulator and built React files.
   Render provides HTTPS. A free external monitor calls `/api/health` every 5 minutes so it does
   not spin down.
+- Live site: https://krikbuzz-live-l6wm.onrender.com. Never send requests to
+  `krikbuzz-live.onrender.com` (without `-l6wm`): it belongs to someone else.
 - Database: local PostgreSQL for development, Supabase free Postgres for the live site.
   - Connect from Render with Supabase's **shared pooler in session mode** (port 5432, IPv4).
     The direct connection is IPv6-only on the free plan, and Render's docs do not promise IPv6.

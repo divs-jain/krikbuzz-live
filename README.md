@@ -4,6 +4,8 @@ A real-time cricket match centre with AI. Our own simulator drives an always-liv
 (`demo`). Fans get a live scoreboard, ball-by-ball feed, predictions, a leaderboard, chat and
 "Ask the match".
 
+**Live site:** https://krikbuzz-live-l6wm.onrender.com
+
 Everything runs on free plans (see [Free-plan limits](#free-plan-limits)).
 
 ## Project layout
