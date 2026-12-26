@@ -64,9 +64,10 @@ export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Sends a request and returns { status, body }. body is the parsed JSON.
-export async function request(baseUrl, method, path, { body, token, rawBody } = {}) {
-  const headers = {};
+// Sends a request and returns { status, body, headers }. body is the parsed JSON.
+// extraHeaders: for example { 'X-Forwarded-For': '10.0.0.1' } to act as another IP.
+export async function request(baseUrl, method, path, { body, token, rawBody, extraHeaders = {} } = {}) {
+  const headers = { ...extraHeaders };
   if (body !== undefined || rawBody !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -76,5 +77,5 @@ export async function request(baseUrl, method, path, { body, token, rawBody } = 
     body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body)),
   });
   const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null };
+  return { status: res.status, body: text ? JSON.parse(text) : null, headers: Object.fromEntries(res.headers) };
 }

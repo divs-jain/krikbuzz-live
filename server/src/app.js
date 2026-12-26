@@ -8,14 +8,18 @@ import { fileURLToPath } from 'node:url';
 import { authRouter } from './routes/auth.js';
 import { matchesRouter } from './routes/matches.js';
 import { predictionsRouter } from './routes/predictions.js';
+import { chatRouter } from './routes/chat.js';
 
 const clientDist = fileURLToPath(new URL('../../client/dist/', import.meta.url));
 
 // simulators: { matchId: Simulator }, given by index.js. Tests may leave it out.
 // viewCacheMs: how long a server without the simulator reuses a scoreboard (tests use 0).
 // predictionTestDelayMs: tests only.
-export function createApp({ simulators = {}, viewCacheMs = 1000, predictionTestDelayMs = 0 } = {}) {
+// ai: the AI client (null without GROQ_API_KEY: features use their fallbacks).
+export function createApp({ simulators = {}, viewCacheMs = 1000, predictionTestDelayMs = 0, ai = null } = {}) {
   const app = express();
+  // Render's proxy is one hop in front of us: req.ip is then the fan's real IP.
+  app.set('trust proxy', 1);
 
   app.use(compression({ threshold: 1024 })); // gzip responses bigger than 1 KB
   app.use(express.json());                    // turns JSON request bodies into req.body
@@ -27,6 +31,7 @@ export function createApp({ simulators = {}, viewCacheMs = 1000, predictionTestD
   app.use('/api/auth', authRouter);
   app.use('/api/matches', matchesRouter({ simulators, viewCacheMs }));
   app.use('/api/matches', predictionsRouter({ testDelayMs: predictionTestDelayMs }));
+  app.use('/api/matches', chatRouter({ ai }));
 
   // Unknown /api routes get a JSON 404, not the React page.
   app.use('/api', (req, res) => {

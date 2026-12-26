@@ -6,6 +6,7 @@ import { hashPassword, checkPassword, DUMMY_HASH } from '../auth/password.js';
 import { createToken } from '../auth/token.js';
 import { validateSignup, validateLogin } from '../auth/validate.js';
 import { requireAuth } from '../auth/middleware.js';
+import { RateLimiter } from '../chat/rateLimit.js';
 
 export const authRouter = express.Router();
 
@@ -15,6 +16,10 @@ export function publicUser(row) {
 }
 
 const UNIQUE_VIOLATION = '23505'; // Postgres error code for "this value already exists"
+
+// Failed logins only, per email and IP together: 5 in 15 minutes, then 429. Counting per
+// email + IP (not IP alone) means many fans behind one IP (a college network) are not blocked.
+export const failedLogins = new RateLimiter({ limit: 5, windowMs: 15 * 60_000 });
 
 authRouter.post('/signup', async (req, res) => {
   const check = validateSignup(req.body);
@@ -50,6 +55,14 @@ authRouter.post('/login', async (req, res) => {
   if (check.error) return res.status(400).json({ error: check.error });
   const { email, password } = check.value;
 
+  const key = `${email}|${req.ip}`;
+  const allowed = failedLogins.check(key);
+  if (!allowed.ok) {
+    const minutes = Math.ceil(allowed.retryAfterMs / 60_000);
+    res.set('Retry-After', String(Math.ceil(allowed.retryAfterMs / 1000)));
+    return res.status(429).json({ error: `Too many failed logins. Try again in ${minutes} minute${minutes > 1 ? 's' : ''}.` });
+  }
+
   const result = await pool.query(
     'SELECT id, email, name, role, password_hash FROM users WHERE email = $1',
     [email]
@@ -61,8 +74,10 @@ authRouter.post('/login', async (req, res) => {
 
   // One message for both cases, so nobody can find out which emails have accounts.
   if (!row || !passwordOk) {
+    failedLogins.add(key);
     return res.status(401).json({ error: 'Email or password is wrong' });
   }
+  failedLogins.clear(key);
 
   res.json({ token: createToken(row), user: publicUser(row) });
 });

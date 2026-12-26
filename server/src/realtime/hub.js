@@ -49,6 +49,7 @@ export class MatchHub {
       maxBufferedBytes, leaderboardCheckMs, oversPerInnings, log,
     });
     this.leaderboard = null; // { version, top, json } last sent to fans
+    this.recentChatIds = new Set(); // chat ids already sent (a message can come twice after a reconnect)
     this.leaderboardTimer = null;
     this.fans = new Map(); // socket -> { socket, state, held, lastSent }
     this.lastSent = 0; // the highest seq this hub has broadcast
@@ -149,6 +150,19 @@ export class MatchHub {
     if (endsOver(ball, this.oversPerInnings * 6)) {
       clearTimeout(this.leaderboardTimer);
       this.leaderboardTimer = setTimeout(() => this.refreshLeaderboard(), this.leaderboardCheckMs);
+    }
+  }
+
+  // ── Chat ─────────────────────────────────────────────────────────────────
+
+  // A chat message from the ChatBus: send it to every live fan, once.
+  broadcastChat(message) {
+    if (this.recentChatIds.has(message.id)) return;
+    this.recentChatIds.add(message.id);
+    if (this.recentChatIds.size > 500) this.recentChatIds.delete(this.recentChatIds.values().next().value);
+    const json = JSON.stringify(message);
+    for (const fan of this.fans.values()) {
+      if (fan.state === 'live' && fan.socket.readyState === WebSocket.OPEN) fan.socket.send(json);
     }
   }
 

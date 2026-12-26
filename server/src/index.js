@@ -10,6 +10,9 @@ import { Simulator } from './simulator/simulator.js';
 import { MatchHub } from './realtime/hub.js';
 import { attachWebSocket } from './realtime/wsServer.js';
 import { PredictionScorer } from './predictions/scorer.js';
+import { ChatBus } from './realtime/chatBus.js';
+import { AiBudget } from './ai/budget.js';
+import { GroqClient } from './ai/groq.js';
 
 // Tokens signed with a short or missing secret are easy to fake, so refuse to start.
 if (config.jwtSecret.length < 32) {
@@ -24,6 +27,10 @@ try {
   process.exit(1);
 }
 
+// The AI client, or null without a key (then every AI feature uses its fallback).
+const ai = config.groqApiKey ? new GroqClient({ apiKey: config.groqApiKey, budget: new AiBudget({ db: pool }) }) : null;
+if (!ai) console.log('GROQ_API_KEY not set: AI features use their fallbacks');
+
 const simulator = new Simulator({ db: simulatorPool, matchId: 'demo' });
 new PredictionScorer({ db: pool, simulator }); // scores predictions while this server leads
 const hub = new MatchHub({ db: pool, matchId: 'demo', simulator });
@@ -32,8 +39,15 @@ hub.start();
 
 // A plain Node HTTP server running our Express app. The WebSocket server uses the same
 // server and port: /ws requests are handed to it.
-const server = http.createServer(createApp({ simulators: { demo: simulator } }));
+const server = http.createServer(createApp({ simulators: { demo: simulator }, ai }));
 const realtime = attachWebSocket(server, { hubs: { demo: hub } });
+const chatBus = new ChatBus({
+  connectionString: config.databaseUrl,
+  ssl: config.databaseSsl ? { rejectUnauthorized: false } : false,
+  db: pool,
+  hubs: { demo: hub },
+});
+await chatBus.start();
 
 server.listen(config.port, () => {
   console.log(`Krikbuzz server listening on http://localhost:${config.port}`);
@@ -49,6 +63,7 @@ async function shutdown(signal) {
   console.log(`${signal} received, shutting down`);
   await simulator.stop(); // hand back the lead first, so the next server bowls on time
   await realtime.close(); // fans get code 1012 and reconnect to the new server
+  await chatBus.stop();
   hub.stop();
   server.close();
   await Promise.all([pool.end(), simulatorPool.end()]);

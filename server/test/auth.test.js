@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import jwt from 'jsonwebtoken';
 import { startServer, resetUsers, request, pool } from './helpers.js';
+import { failedLogins } from '../src/routes/auth.js';
 
 let baseUrl;
 let stop;
@@ -18,6 +19,7 @@ after(async () => {
 });
 beforeEach(async () => {
   await resetUsers();
+  failedLogins.events.clear();
 });
 
 const fan = { email: 'fan@example.com', password: 'password123', name: 'Fan One' };
@@ -245,4 +247,30 @@ test('seed script fails clearly without ADMIN_PASSWORD', async () => {
     seedAdmin({ ADMIN_EMAIL: 'boss@example.com', ADMIN_PASSWORD: '' }),
     (err) => err.code === 1 && err.stderr.includes('Password must be 8–128 characters')
   );
+});
+
+test('failed logins: 5 per email and IP, then 429 even with the right password', async () => {
+  await signup(fan);
+  const ip = (n) => ({ 'X-Forwarded-For': `10.0.0.${n}` });
+  const tryLogin = (password, n = 1, email = fan.email) =>
+    request(baseUrl, 'POST', '/api/auth/login', { body: { email, password }, extraHeaders: ip(n) });
+  for (let i = 0; i < 5; i++) assert.equal((await tryLogin('wrong-password')).status, 401);
+  const blocked = await tryLogin(fan.password);
+  assert.equal(blocked.status, 429);
+  assert.match(blocked.body.error, /Too many failed logins/);
+  assert.ok(Number(blocked.headers['retry-after']) > 0);
+  assert.equal((await tryLogin(fan.password, 2)).status, 200); // another IP, same email
+  assert.equal((await tryLogin('wrong-password', 1, 'other@example.com')).status, 401); // another email
+  failedLogins.events.clear();
+});
+
+test('a successful login clears the failed count', async () => {
+  await signup(fan);
+  const tryLogin = (password) =>
+    request(baseUrl, 'POST', '/api/auth/login', { body: { email: fan.email, password }, extraHeaders: { 'X-Forwarded-For': '10.0.1.1' } });
+  for (let i = 0; i < 4; i++) await tryLogin('wrong-password');
+  assert.equal((await tryLogin(fan.password)).status, 200);
+  for (let i = 0; i < 4; i++) assert.equal((await tryLogin('wrong-password')).status, 401);
+  assert.equal((await tryLogin(fan.password)).status, 200);
+  failedLogins.events.clear();
 });
