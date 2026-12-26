@@ -100,9 +100,16 @@ with **no pauses** between overs, innings or loops, so there is always a ball wi
   leader sees it in its next save's reply, hands the lease over and waits. The new server bowls
   on time (last `bowled_at` + 2.5 s). Requests older than 30 s are ignored. Render's start
   command is `node server/src/index.js` (not npm), so SIGTERM reaches Node.
-- The leader keeps the current loop's balls and upcoming planned balls in memory and builds the
-  scoreboard from them. It reads the database only when it takes the lead or after an error.
+- The leader keeps all stored balls (40 loops) and upcoming planned balls in memory, and serves
+  the scoreboard, `/balls` and WebSocket replays from them. It loads them once when it takes the
+  lead (after an error, only newer balls) and drops old loops from memory when it deletes them.
   A server without the lease reads the database, with a 1-second scoreboard cache.
+- Replays are paced: groups of about 50 balls, waiting until less than 64 KB is buffered for that
+  fan; new balls stay held meanwhile. Close a fan whose replay makes no progress for 30 s, and a
+  live fan with over 1 MB buffered. Incoming WebSocket messages are limited to 1 KB.
+- Browser: reconnect with backoff and jitter and its last seq; 10 s without a message means the
+  connection is lost (also checked when a hidden tab becomes visible); more than one loop behind
+  means reload the scoreboard instead of replaying.
 - Timer balls and admin "bowl" go through one queue, never together. An insert that adds no row
   is not a new ball. Admin speed (500–2,500 ms) returns to 2,500 ms after 2 minutes.
 - `seq` increases but may skip numbers (a failed insert uses one up). Clients use `seq > last`.

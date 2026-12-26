@@ -11,16 +11,7 @@ import { requireAuth, requireAdmin } from '../auth/middleware.js';
 import * as store from '../simulator/store.js';
 import { toPublicBall } from '../matches/ballJson.js';
 import { loadMatchViewFromDb } from '../matches/view.js';
-
-const MAX_SEQ = 2147483647; // the largest INTEGER
-
-// "since" must be a whole number, 0 or more. Missing means 0. Returns null if invalid.
-function parseSince(value) {
-  if (value === undefined) return 0;
-  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
-  const n = Number(value);
-  return n <= MAX_SEQ ? n : null;
-}
+import { parseSince } from '../matches/since.js';
 
 // simulators: { matchId: Simulator } for the matches this server may bowl (from index.js).
 // viewCacheMs: reuse a scoreboard built from the database for this long (default 1 second).
@@ -60,7 +51,8 @@ export function matchesRouter({ simulators = {}, viewCacheMs = 1000 } = {}) {
   });
 
   router.get('/:id/balls', async (req, res) => {
-    const since = parseSince(req.query.since);
+    // Missing means 0: every stored ball.
+    const since = req.query.since === undefined ? 0 : parseSince(req.query.since);
     if (since === null) {
       return res.status(400).json({ error: 'since must be a whole number, 0 or more' });
     }

@@ -1,4 +1,5 @@
-// Server entry point: prepare the database, start listening, start the simulator.
+// Server entry point: prepare the database, start listening, start the simulator and the
+// WebSocket hub.
 
 import http from 'node:http';
 import { config } from './config.js';
@@ -6,6 +7,8 @@ import { pool } from './db/pool.js';
 import { runMigrations } from './db/migrate.js';
 import { createApp } from './app.js';
 import { Simulator } from './simulator/simulator.js';
+import { MatchHub } from './realtime/hub.js';
+import { attachWebSocket } from './realtime/wsServer.js';
 
 // Tokens signed with a short or missing secret are easy to fake, so refuse to start.
 if (config.jwtSecret.length < 32) {
@@ -21,10 +24,14 @@ try {
 }
 
 const simulator = new Simulator({ db: pool, matchId: 'demo' });
+const hub = new MatchHub({ db: pool, matchId: 'demo', simulator });
+await hub.init();
+hub.start();
 
-// A plain Node HTTP server running our Express app.
-// In step 4 the WebSocket server attaches to this same server.
+// A plain Node HTTP server running our Express app. The WebSocket server uses the same
+// server and port: /ws requests are handed to it.
 const server = http.createServer(createApp({ simulators: { demo: simulator } }));
+const realtime = attachWebSocket(server, { hubs: { demo: hub } });
 
 server.listen(config.port, () => {
   console.log(`Krikbuzz server listening on http://localhost:${config.port}`);
@@ -38,7 +45,9 @@ async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`${signal} received, shutting down`);
-  await simulator.stop();
+  await simulator.stop(); // hand back the lead first, so the next server bowls on time
+  await realtime.close(); // fans get code 1012 and reconnect to the new server
+  hub.stop();
   server.close();
   await pool.end();
   process.exit(0);

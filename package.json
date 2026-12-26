@@ -13,6 +13,7 @@
     "start": "node server/src/index.js",
     "migrate": "npm run migrate -w server",
     "test": "npm test -w server",
-    "seed:admin": "npm run seed:admin -w server"
+    "seed:admin": "npm run seed:admin -w server",
+    "loadtest": "node scripts/ws-load-test.js"
   }
 }

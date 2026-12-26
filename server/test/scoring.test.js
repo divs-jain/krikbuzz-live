@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   isLegal, formatOvers, runRate, newInningsState, applyBall, isInningsOver,
   batterStats, bowlerStats, resultText,
-} from '../src/cricket/scoring.js';
+} from '../../shared/cricket/scoring.js';
 
 const ORDER = ['Opener', 'Asha', 'Ben', 'Chandra', 'P5', 'P6', 'P7', 'P8', 'P9', 'P10', 'P11'];
 

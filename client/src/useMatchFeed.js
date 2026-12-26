@@ -1,0 +1,182 @@
+// useMatchFeed: the live scoreboard of one match, kept up to date over a WebSocket.
+//
+//   const { view, status, error } = useMatchFeed('demo');
+//   status: 'connecting' | 'live' | 'reconnecting' | 'error'
+//
+// How it works:
+//   1. Load the scoreboard once with GET /api/matches/:id. It includes this loop's balls and
+//      lastSeq, the seq of the newest ball.
+//   2. Open /ws?matchId=..&since=<lastSeq>. The server first sends "hello", then any balls we
+//      missed, then each new ball as it is bowled.
+//   3. For each ball: skip it if seq <= lastSeq (already have it), else add it and rebuild the
+//      scoreboard with the same function the server uses (shared/matchView.js).
+//   4. If the connection drops, reconnect with since=<lastSeq>, so only missed balls are sent.
+//      If we are more than one loop behind, reload the scoreboard instead of replaying.
+//
+// We never connect with since=0: that would replay up to 40 loops of balls (about 1.3 MB).
+
+import { useEffect, useState } from 'react';
+import { buildMatchView, loopResult } from '../../shared/matchView.js';
+import { api } from './api.js';
+
+const SILENCE_MS = 10_000; // a ball comes every 2.5 s, so 10 s of silence = connection lost
+const MAX_RETRY_MS = 30_000;
+
+export function useMatchFeed(matchId) {
+  const [view, setView] = useState(null);
+  const [status, setStatus] = useState('connecting');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    // Everything below lives as long as this page shows this match.
+    let stopped = false;
+    let socket = null;
+    let retryTimer = null;
+    let attempt = 0; // failed tries in a row, for the waiting time
+    let needsReload = true; // load the scoreboard (again) before connecting
+    let lastMessageAt = 0;
+
+    // What we know about the match; the scoreboard is rebuilt from these.
+    let match = null;
+    let loopBalls = [];
+    let previousResult = null;
+    let lastSeq = 0;
+
+    async function loadScoreboard() {
+      const data = await api(`/api/matches/${matchId}`);
+      match = data.match;
+      loopBalls = data.loopBalls;
+      previousResult = data.previousResult;
+      lastSeq = data.lastSeq;
+      if (!stopped) setView(data);
+    }
+
+    function addBall(ball) {
+      if (ball.seq <= lastSeq) return; // already have it
+      if (ball.innings === 1 && ball.ballIndex === 0 && loopBalls.length > 0) {
+        // The first ball of a new loop: the old loop's result becomes "last match".
+        previousResult = loopResult(loopBalls) ?? previousResult;
+        loopBalls = [];
+      }
+      loopBalls = [...loopBalls, ball];
+      lastSeq = ball.seq;
+      setView(buildMatchView(match, loopBalls, previousResult));
+    }
+
+    // Load if needed, then open the WebSocket.
+    async function open() {
+      if (stopped) return;
+      if (needsReload) {
+        try {
+          await loadScoreboard();
+          needsReload = false;
+          setError('');
+        } catch {
+          if (stopped) return;
+          setError("Can't reach the match. Retrying…");
+          retryLater();
+          return;
+        }
+      }
+      if (stopped) return;
+
+      const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${protocol}://${location.host}/ws?matchId=${matchId}&since=${lastSeq}`);
+      socket = ws;
+      lastMessageAt = Date.now();
+
+      ws.onmessage = (event) => {
+        lastMessageAt = Date.now();
+        const message = JSON.parse(event.data);
+        if (message.type === 'hello') {
+          const ourRun = loopBalls.at(-1)?.runNo ?? null;
+          const tooFarBehind =
+            message.gap || // balls we need were already deleted
+            message.lastSeq < lastSeq || // the server is behind us (its database was replaced)
+            (message.runNo !== null && (ourRun === null || message.runNo > ourRun + 1));
+          if (tooFarBehind) {
+            needsReload = true;
+            dropSocket();
+            open();
+            return;
+          }
+          attempt = 0;
+          setStatus('live');
+        } else if (message.type === 'ball') {
+          addBall(message);
+        }
+      };
+
+      ws.onclose = (event) => {
+        if (socket !== ws) return; // an old socket we already dropped
+        socket = null;
+        // 4400 / 4404: our request is wrong; trying again would not help.
+        if (event.code === 4400 || event.code === 4404) {
+          setStatus('error');
+          setError(event.reason === 'Match not found' ? 'This match does not exist.' : 'Could not follow this match.');
+          return;
+        }
+        retryLater();
+      };
+    }
+
+    // Stop using the current socket without waiting for it to close properly.
+    function dropSocket() {
+      if (!socket) return;
+      const old = socket;
+      socket = null;
+      old.onmessage = null;
+      old.onclose = null;
+      old.close();
+    }
+
+    // Wait a random time up to 1 s, 2 s, 4 s ... 30 s, then try again. The random part
+    // ("jitter") spreads out thousands of fans who all lost the same server at once.
+    function retryLater() {
+      if (stopped) return;
+      setStatus('reconnecting');
+      clearTimeout(retryTimer);
+      const wait = Math.random() * Math.min(MAX_RETRY_MS, 1000 * 2 ** attempt);
+      attempt += 1;
+      retryTimer = setTimeout(open, wait);
+    }
+
+    // A connection can die without a close event (phone loses signal), so watch for silence.
+    function checkSilence() {
+      if (socket && Date.now() - lastMessageAt > SILENCE_MS) {
+        dropSocket();
+        retryLater();
+      }
+    }
+
+    // Hidden tabs run timers rarely, so check again as soon as the tab is visible.
+    function handleVisibility() {
+      if (document.visibilityState === 'visible') checkSilence();
+    }
+
+    // The network came back: try at once instead of waiting.
+    function handleOnline() {
+      if (socket || stopped) return;
+      clearTimeout(retryTimer);
+      attempt = 0;
+      open();
+    }
+
+    open();
+    const watchdog = setInterval(checkSilence, 1000);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      // React runs this when the page is closed or shows another match.
+      stopped = true;
+      clearTimeout(retryTimer);
+      clearInterval(watchdog);
+      dropSocket();
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [matchId]);
+
+  return { view, status, error };
+}

@@ -243,3 +243,18 @@ h2 {
   margin-top: 20px;
   color: #4b5563;
 }
+
+/* Live / Reconnecting badge */
+.feed-status {
+  display: inline-block;
+  margin: 0 0 0.75rem;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.feed-live { background: #e3f6e8; color: #136c2e; }
+.feed-live::before { content: '● '; color: #1f9d48; }
+.feed-connecting,
+.feed-reconnecting { background: #fff4d6; color: #7a5300; }
+.feed-error { background: #fde5e5; color: #9b1c1c; }

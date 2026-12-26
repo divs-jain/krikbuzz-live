@@ -145,11 +145,10 @@ export async function insertPlan(db, rows) {
   return result.rowCount;
 }
 
-// Deletes balls and plans of loops before firstRunToKeep. Returns the oldest seq left.
+// Deletes balls and plans of loops before firstRunToKeep.
 export async function deleteOldRuns(db, matchId, firstRunToKeep) {
   await db.query('DELETE FROM planned_balls WHERE match_id = $1 AND run_no < $2', [matchId, firstRunToKeep]);
   await db.query('DELETE FROM balls WHERE match_id = $1 AND run_no < $2', [matchId, firstRunToKeep]);
-  return loadOldestSeq(db, matchId);
 }
 
 // ── Reading ────────────────────────────────────────────────────────────────

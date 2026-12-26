@@ -8,16 +8,18 @@
 //     request in the reply to its next save, hands the lease over and goes back to waiting.
 //     The new server bowls the next ball on time. Backups: the SIGTERM release, and taking
 //     over after leaseTimeoutMs without a saved ball.
-//   - The leader keeps the current loop's balls and the upcoming planned balls in memory.
-//     It reads the database only when it takes the lead, or after an error.
+//   - The leader keeps ALL stored balls (up to keepRuns loops) and the upcoming planned balls
+//     in memory. It loads them once when it takes the lead; after an error it reads only
+//     what is new. Replays and the scoreboard are served from this memory.
 //   - Timer balls and admin "bowl" requests go through one queue, so they never run together.
 
 import { randomUUID } from 'node:crypto';
 import * as store from './store.js';
 import { generateInnings } from '../cricket/generate.js';
-import { getTeam } from '../cricket/teams.js';
+import { getTeam } from '../../../shared/cricket/teams.js';
 import { toPublicBall, toPlannedRow } from '../matches/ballJson.js';
-import { buildMatchView, resultFromInningsEnds } from '../matches/view.js';
+import { buildMatchView, loopResult } from '../../../shared/matchView.js';
+import { matchInfo } from '../matches/view.js';
 
 export const DEFAULT_MS_PER_BALL = 2500;
 
@@ -64,11 +66,10 @@ export class Simulator {
 
   clearMemory() {
     this.match = null;
-    this.loopBalls = []; // public balls of the current loop, oldest first
+    this.balls = []; // every stored ball (public objects), oldest first
+    this.ballsLoaded = false; // false: the next reload loads all stored balls
     this.upcoming = []; // planned rows not yet bowled, in order
     this.lastPlanned = null; // the last planned row (which innings is planned furthest ahead)
-    this.previousResult = null;
-    this.oldestSeq = null;
     this.view = null; // cached scoreboard, rebuilt after each new ball
   }
 
@@ -112,7 +113,11 @@ export class Simulator {
   async tryAcquire() {
     const got = await store.acquireLease(this.db, this.matchId, this.owner, this.leaseTimeoutMs);
     if (!got) return false;
-    if (!this.isLeader) this.log.info('Simulator: took the lead');
+    if (!this.isLeader) {
+      // Newly the leader: anything in memory may be out of date, so load it all again.
+      this.log.info('Simulator: took the lead');
+      this.clearMemory();
+    }
     this.isLeader = true;
     this.needsReload = true;
     this.handoverAskedAt = null;
@@ -124,7 +129,7 @@ export class Simulator {
   // How long to wait before our first ball, so it comes msPerBall after the last saved ball.
   // Both times are from the database clock. After a crash the last ball is old: bowl at once.
   firstBallDelay() {
-    const lastBall = this.loopBalls.at(-1);
+    const lastBall = this.balls.at(-1);
     if (!lastBall || !this.acquired) return 0;
     const sinceLastBall = this.acquired.dbNow - lastBall.bowledAt + (Date.now() - this.acquired.localMs);
     return Math.max(0, this.msPerBall() - sinceLastBall);
@@ -240,13 +245,7 @@ export class Simulator {
 
       this.upcoming.shift();
       const ball = toPublicBall({ ...next, ...saved });
-      if (ball.innings === 1 && ball.ballIndex === 0) {
-        // A new loop starts: remember how the last one ended, then start a fresh list.
-        this.previousResult = this.loopResult() ?? this.previousResult;
-        this.loopBalls = [];
-      }
-      this.loopBalls.push(ball);
-      if (this.oldestSeq === null) this.oldestSeq = ball.seq;
+      this.balls.push(ball);
       this.view = null;
       this.onBall?.(ball);
       if (handoverTo && handoverTo !== this.owner) await this.handOver(handoverTo);
@@ -281,7 +280,10 @@ export class Simulator {
       await this.planInnings(followingInnings(next));
     }
     if (next.innings === 1) {
-      this.oldestSeq = await store.deleteOldRuns(this.db, this.matchId, next.run_no - this.keepRuns + 1);
+      // Delete old loops from the database, then from memory.
+      const firstRunToKeep = next.run_no - this.keepRuns + 1;
+      await store.deleteOldRuns(this.db, this.matchId, firstRunToKeep);
+      this.balls = this.balls.filter((b) => b.runNo >= firstRunToKeep);
     }
   }
 
@@ -320,28 +322,36 @@ export class Simulator {
     this.lastPlanned = rows.at(-1);
   }
 
-  // Load everything the leader keeps in memory.
+  // Load what the leader keeps in memory. When we take the lead: every stored ball (once).
+  // After an error: only balls newer than the ones in memory (we are the only writer).
   async reload() {
-    this.clearMemory();
+    this.view = null;
     this.match = await store.loadMatch(this.db, this.matchId);
     if (!this.match) throw new Error(`match ${this.matchId} not found`);
 
-    const last = await store.loadLastBall(this.db, this.matchId);
-    if (last) {
-      this.loopBalls = (await store.loadRunBalls(this.db, this.matchId, last.run_no)).map(toPublicBall);
-      const ends = (await store.loadInningsEnds(this.db, this.matchId, last.run_no - 1)).map(toPublicBall);
-      this.previousResult = resultFromInningsEnds(ends[0], ends[1]);
+    if (!this.ballsLoaded) {
+      this.balls = (await store.loadBallsSince(this.db, this.matchId, 0)).map(toPublicBall);
+      this.ballsLoaded = true;
+    } else {
+      const newest = this.balls.at(-1)?.seq ?? 0;
+      const newer = (await store.loadBallsSince(this.db, this.matchId, newest)).map(toPublicBall);
+      this.balls.push(...newer);
     }
-    this.upcoming = await store.loadUpcoming(this.db, this.matchId, last);
+
+    const last = this.balls.at(-1);
+    const position = last && { run_no: last.runNo, innings: last.innings, ball_index: last.ballIndex };
+    this.upcoming = await store.loadUpcoming(this.db, this.matchId, position);
     this.lastPlanned = await store.loadLastPlanned(this.db, this.matchId);
-    this.oldestSeq = await store.loadOldestSeq(this.db, this.matchId);
     this.needsReload = false;
   }
 
-  loopResult() {
-    const first = this.loopBalls.filter((b) => b.innings === 1).at(-1);
-    const second = this.loopBalls.filter((b) => b.innings === 2).at(-1);
-    return resultFromInningsEnds(first, second);
+  // The balls of the current loop: the end of this.balls with the same runNo as the last ball.
+  loopBalls() {
+    const last = this.balls.at(-1);
+    if (!last) return [];
+    let start = this.balls.length - 1;
+    while (start > 0 && this.balls[start - 1].runNo === last.runNo) start -= 1;
+    return this.balls.slice(start);
   }
 
   // ── Reading (for the routes) ─────────────────────────────────────────────
@@ -352,13 +362,23 @@ export class Simulator {
   }
 
   getView() {
-    if (!this.view) this.view = buildMatchView(this.match, this.loopBalls, this.previousResult);
+    if (!this.view) {
+      const loop = this.loopBalls();
+      const previous = loop.length ? this.balls.filter((b) => b.runNo === loop[0].runNo - 1) : [];
+      this.view = buildMatchView(matchInfo(this.match), loop, loopResult(previous));
+    }
     return this.view;
   }
 
-  // Balls after `since` from memory, or null if memory doesn't go back that far.
+  get oldestSeq() {
+    return this.balls[0]?.seq ?? null;
+  }
+
+  // Every stored ball after `since`, from memory (call only when canServe() is true).
   getBallsSince(since) {
-    if (this.loopBalls.length === 0 || since < this.loopBalls[0].seq - 1) return null;
-    return { balls: this.loopBalls.filter((b) => b.seq > since), oldestSeq: this.oldestSeq };
+    // Walk back from the newest ball: a replay usually starts near the end.
+    let start = this.balls.length;
+    while (start > 0 && this.balls[start - 1].seq > since) start -= 1;
+    return { balls: this.balls.slice(start), oldestSeq: this.oldestSeq };
   }
 }

@@ -1,6 +1,6 @@
 // Converts between database rows (snake_case) and the ball JSON we send (camelCase).
 
-import { formatOvers, runRate } from '../cricket/scoring.js';
+import { formatOvers, runRate } from '../../../shared/cricket/scoring.js';
 
 // The public shape of a bowled ball. Used by /balls, the scoreboard and (step 4) the WebSocket.
 export function toPublicBall(row) {

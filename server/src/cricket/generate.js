@@ -1,7 +1,7 @@
 // Generates a whole innings in advance (pure: the randomness comes in as a function).
 
 import { pickWeighted } from './random.js';
-import { newInningsState, applyBall, isInningsOver, BALLS_PER_OVER } from './scoring.js';
+import { newInningsState, applyBall, isInningsOver, BALLS_PER_OVER } from '../../../shared/cricket/scoring.js';
 
 // How often each kind of delivery happens (weights add up to 100).
 const OUTCOMES = [

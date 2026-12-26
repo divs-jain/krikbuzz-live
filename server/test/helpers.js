@@ -17,23 +17,32 @@ if (!localHosts.includes(dbUrl.hostname) || !dbName.endsWith('_test')) {
 const { pool } = await import('../src/db/pool.js');
 const { runMigrations } = await import('../src/db/migrate.js');
 const { createApp } = await import('../src/app.js');
+const { attachWebSocket } = await import('../src/realtime/wsServer.js');
 
 export { pool };
 
 // Starts the app on a free port. Returns the base URL and a stop function.
-// options go to createApp (for example { simulators }).
-export async function startServer(options) {
+// options go to createApp (for example { simulators }). With options.hubs, the WebSocket
+// server is attached too (options.ws: its settings, for example { pingMs }).
+export async function startServer(options = {}) {
   await runMigrations();
   const server = http.createServer(createApp(options));
+  const realtime = options.hubs
+    ? attachWebSocket(server, { hubs: options.hubs, log: quietLog, ...options.ws })
+    : null;
   await new Promise((resolve) => server.listen(0, resolve));
-  const baseUrl = `http://localhost:${server.address().port}`;
+  const port = server.address().port;
+  const baseUrl = `http://localhost:${port}`;
+  const wsUrl = `ws://localhost:${port}/ws`;
 
   // keepPool: true when another test server still uses the shared pool.
   async function stop({ keepPool = false } = {}) {
+    if (realtime) await realtime.close();
+    server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
     if (!keepPool) await pool.end();
   }
-  return { baseUrl, stop };
+  return { baseUrl, wsUrl, realtime, stop };
 }
 
 // Deletes all users and restarts their ids at 1.

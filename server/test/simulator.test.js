@@ -137,7 +137,7 @@ test('an insert that adds no row is not treated as a new ball', async () => {
 
   const rows = await savedBalls();
   assert.deepEqual(rows.map((r) => r.ball_index), [0, 1, 2, 3]); // ball 2 saved once
-  assert.equal(sim.loopBalls.length, 4); // memory matches the database
+  assert.equal(sim.balls.length, 4); // memory matches the database
 });
 
 test('timer ball and admin balls at the same moment run one at a time', async () => {
@@ -359,6 +359,9 @@ test('keeps only the last N loops and never resets seq', async () => {
   const oldest = await pool.query('SELECT min(seq) AS seq FROM balls');
   assert.ok(oldest.rows[0].seq > 1); // the deleted balls' seqs are not reused
   assert.equal(sim.oldestSeq, oldest.rows[0].seq);
+  // Memory holds exactly the stored balls: old loops were removed there too.
+  const stored = await pool.query('SELECT seq FROM balls ORDER BY seq');
+  assert.deepEqual(sim.balls.map((b) => b.seq), stored.rows.map((r) => r.seq));
   const next = await sim.bowlNow();
   assert.ok(next.seq > last.seq);
 });
@@ -387,4 +390,22 @@ test('the real default is 2,500 ms per ball and 40 loops kept', () => {
   assert.equal(sim.keepRuns, 40);
   assert.equal(sim.leaseTimeoutMs, 10_000);
   assert.equal(sim.speedResetMs, 120_000);
+});
+
+test('the leader loads every stored ball once when it takes the lead', async () => {
+  const first = makeSim();
+  await first.tryAcquire();
+  let last;
+  do {
+    last = await first.bowlNow();
+  } while (last.runNo < 3); // more than one loop
+  await first.stop();
+
+  const second = makeSim();
+  await second.tryAcquire();
+  const stored = await pool.query('SELECT seq FROM balls ORDER BY seq');
+  assert.deepEqual(second.balls.map((b) => b.seq), stored.rows.map((r) => r.seq));
+  assert.deepEqual(second.getBallsSince(0).balls.map((b) => b.seq), stored.rows.map((r) => r.seq));
+  assert.equal(second.getView().live.runNo, 3);
+  assert.match(second.getView().previousResult, /won by|tied/);
 });

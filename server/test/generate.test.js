@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateInnings } from '../src/cricket/generate.js';
 import { makeRandom } from '../src/cricket/random.js';
-import { getTeam } from '../src/cricket/teams.js';
-import { newInningsState, applyBall, isInningsOver, isLegal } from '../src/cricket/scoring.js';
+import { getTeam } from '../../shared/cricket/teams.js';
+import { newInningsState, applyBall, isInningsOver, isLegal } from '../../shared/cricket/scoring.js';
 
 const meteors = getTeam('Mumbai Meteors');
 const comets = getTeam('Chennai Comets');

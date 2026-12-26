@@ -11,8 +11,10 @@ Everything runs on free plans (see [Free-plan limits](#free-plan-limits)).
 ## Project layout
 
 ```
-server/   Node + Express API (WebSocket and simulator are added in later steps)
+server/   Node + Express API, WebSocket hub and simulator
 client/   React + Vite web app (mobile-first)
+shared/   Pure code used by both: scoring rules, teams, building the scoreboard
+scripts/  ws-load-test.js (50 WebSocket fans)
 ```
 
 In production, one Node process serves the API, the WebSocket and the built React files.
@@ -51,6 +53,21 @@ npm test
 `npm test` sets `DATABASE_URL` and a test-only `JWT_SECRET` itself, so `.env` is not used.
 `test/helpers.js` refuses to run unless the database host is local **and** the name ends in
 `_test`, so tests can never touch Supabase.
+
+### WebSocket load test
+
+With a server running (`npm start`, or the live site):
+
+```bash
+npm run loadtest -- --url http://localhost:3000 --clients 50 --seconds 60 --reconnecters 10
+npm run loadtest -- --url http://localhost:3000 --since0      # all 50 replay everything at once
+npm run loadtest -- --url https://krikbuzz-live-l6wm.onrender.com --minutes 5   # during a deploy
+```
+
+Each fan reconnects like the browser does (after code 1012 or a lost connection, with its last
+seq). At the end the script asks `GET /balls` for the true list and reports, per fan, missing,
+repeated and out-of-order balls, plus delivery times (p50, p99, max, how many over 1 s) and the
+spread between fans. It exits with an error if anything is wrong.
 
 Run in development (two terminals):
 
@@ -134,8 +151,9 @@ stored:
 - Only balls from the **last 40 match loops** are kept. Older ones are deleted.
 - `seq` comes from a database sequence and **never resets**, even after deletion.
 - Users and prediction points are never deleted.
-- The web app loads the scorecard plus recent balls, then connects with `since=<lastSeq>`.
-  It never asks for `since=0`.
+- The web app loads the scoreboard (with this loop's balls), then connects with
+  `since=<lastSeq>`. It never asks for `since=0`. If it is more than one loop behind, it
+  reloads the scoreboard instead of replaying.
 - HTTP responses over 1 KB are gzip-compressed.
 
 ### Auth
@@ -182,10 +200,11 @@ stored:
   A server asks only once, so the lead can't bounce back and forth, and requests older than
   30 s are ignored. Backups: the leader also releases the lease on SIGTERM, and the 10-second
   takeover still works if both fail.
-- **Memory:** the leader keeps the current loop's balls and the upcoming plan in memory and
-  answers the scoreboard and recent `/balls` from it. It reads the database only when it takes
-  the lead or after an error. A server without the lease reads the database, with a 1-second
-  scoreboard cache.
+- **Memory:** the leader keeps every stored ball (the last 40 loops, about 1.2 MB) and the
+  upcoming plan in memory, and answers the scoreboard, `/balls` and WebSocket replays from it.
+  It loads all balls once when it takes the lead; after an error it reads only the newer ones.
+  Old loops are removed from memory when they are deleted from the database. A server without
+  the lease reads the database, with a 1-second scoreboard cache.
 - Timer balls and admin `bowl` requests go through one queue, so they never run together.
 - `seq` always increases but can skip numbers (a failed insert uses one up). Clients should
   ask for `seq > lastSeq`, never `lastSeq + 1`.
@@ -199,6 +218,45 @@ Admin route `POST /api/matches/:id/simulate`:
 
 There is no pause: the demo must always bowl at least every 3 seconds. Errors: 400 bad body,
 404 unknown match, 503 simulator not running on this server.
+
+### Realtime (WebSocket)
+
+`/ws?matchId=demo&since=<seq>` shares the HTTP server and port. Messages are JSON:
+
+| Message | When |
+|---|---|
+| `{"type":"hello","matchId","lastSeq","oldestSeq","runNo","gap"}` | first, once per connection |
+| `{"type":"ball","seq",...}` | each missed ball, then each new ball (same fields as `GET /balls`) |
+| `{"type":"error","error"}` | before closing with 4400 (bad `since`) or 4404 (unknown match) |
+
+`since` missing = new balls only. `since` ahead of the server = new balls only, and
+`hello.lastSeq` is lower than the fan's seq, so the browser reloads. `gap: true` = some balls
+the fan asked for were already deleted (older than 40 loops).
+
+How a connecting fan gets missed balls without repeats or holes (`server/src/realtime/hub.js`):
+
+1. The fan is added as "joining": from now on new balls are **held** for it, not sent.
+2. Its missed balls (`seq > since`) are read: from memory on the leader, else the database.
+3. `hello`, then the missed balls in groups of 50. After each group the hub waits until less
+   than 64 KB is waiting to be sent to that fan, so a `since=0` replay (about 1.2 MB) never
+   piles up in memory. A fan whose waiting data does not go down for 30 s is closed.
+4. The held balls are sent, repeated until none are left.
+5. The fan becomes "live". Every send skips `seq <= lastSent`, which removes the overlap
+   between the replay and the held balls.
+
+New balls: the leader's simulator tells the hub at once after each save (memory, no database
+read). A server without the lease checks the database every 400 ms while it has fans, so its
+fans get each ball within about 0.5 s. During a handover, each hub simply switches source.
+
+Other rules: a live fan with more than 1 MB waiting is closed (its browser reconnects with its
+last seq). A ping every 30 s; a connection that missed the last pong is closed. Fans never
+need to send us anything, so incoming messages over 1 KB close the connection (code 1009).
+On shutdown every fan gets code 1012 ("service restart") and reconnects to the new server.
+
+Browser (`client/src/useMatchFeed.js`): reconnects after a random wait up to 1, 2, 4 … 30 s
+(the randomness spreads out many fans who lost the same server). No message for 10 s means
+the connection is lost (also checked when a hidden tab becomes visible again). The `online`
+event reconnects at once. The page shows **Live**, **Reconnecting…** or an error.
 
 ### Scoring rules
 
@@ -222,14 +280,16 @@ Supabase egress (database → server), one fan tab open nonstop for 30 days:
 |---|---|---|
 | Saving a ball (one statement, reply about 170 bytes) | 34,560 balls a day | about 180 MB |
 | Planning an innings (about 1,080 a day) and deleting old loops (about 540 a day) | under 300 bytes each | about 7 MB |
-| Reloads after a restart or takeover (about 45 KB each, say 10 a day) | | about 14 MB |
-| Scoreboard requests | answered from the leader's memory | 0 |
-| **Total** | | **about 0.2 GB** (limit 5 GB; our own budget 2.5 GB) |
+| Loading all stored balls when taking the lead (about 1.2 MB, say 10 a day) | | about 0.36 GB |
+| Scoreboard, `/balls` and WebSocket replays | answered from the leader's memory | 0 |
+| A server without the lease (only during a handover, or with 2 servers) | empty replies every 400 ms | small |
+| **Total** | | **about 0.55 GB** (limit 5 GB; our own budget 2.5 GB) |
 
-Render bandwidth (server → fans) is the tighter limit until step 4: the scoreboard response is
-about 1 KB gzipped plus 0.3 KB of headers, every 3 s, so one tab open nonstop is about
-1.1 GB a month. The page stops refreshing while its tab is hidden. Step 4's WebSocket sends
-only new balls (about 300 bytes each), about 0.3 GB a month per nonstop tab.
+Render bandwidth (server → fans): the WebSocket sends only new balls, about 480 bytes each, so
+one tab open nonstop for 30 days is about 0.5 GB a month (34,560 balls a day). Opening the page
+costs one scoreboard (about 3 KB gzipped). Five fans watching all month would use the 5 GB, but
+a fan watches for minutes, not a month. If needed, WebSocket compression (`perMessageDeflate`)
+would cut this, at some CPU cost.
 
 ## Assumptions
 

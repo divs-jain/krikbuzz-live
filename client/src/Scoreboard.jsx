@@ -1,47 +1,15 @@
-// Live scoreboard. Until step 4 (WebSocket) it asks the server every 3 seconds,
-// and stops asking while the browser tab is hidden, to save bandwidth.
-import { useEffect, useState } from 'react';
-import { api } from './api.js';
+// Live scoreboard. The data comes from useMatchFeed (WebSocket), not from polling.
+import { useMatchFeed } from './useMatchFeed.js';
 
-const REFRESH_MS = 3000;
+const STATUS_TEXT = {
+  connecting: 'Connecting…',
+  live: 'Live',
+  reconnecting: 'Reconnecting…',
+  error: 'Offline',
+};
 
 export default function Scoreboard({ matchId = 'demo' }) {
-  const [view, setView] = useState(null); // the last good scoreboard
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let timer = null;
-    let stopped = false;
-
-    async function load() {
-      try {
-        const data = await api(`/api/matches/${matchId}`);
-        if (stopped) return;
-        setView(data);
-        setError('');
-      } catch {
-        if (!stopped) setError("Can't reach the match. Retrying…");
-      }
-      if (!stopped && document.visibilityState === 'visible') {
-        timer = setTimeout(load, REFRESH_MS);
-      }
-    }
-
-    // When the tab becomes visible again, refresh at once and restart the 3-second loop.
-    function handleVisibility() {
-      clearTimeout(timer);
-      if (document.visibilityState === 'visible') load();
-    }
-
-    load();
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      // React runs this when the page is closed or replaced: stop the timer.
-      stopped = true;
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [matchId]);
+  const { view, status, error } = useMatchFeed(matchId);
 
   if (!view) {
     return error ? <p role="alert" className="error">{error}</p> : <p role="status">Loading match…</p>;
@@ -52,6 +20,8 @@ export default function Scoreboard({ matchId = 'demo' }) {
   return (
     <section aria-labelledby="match-title">
       <h1 id="match-title">{match.teams[0]} v {match.teams[1]}</h1>
+      {/* role="status": screen readers announce changes politely, without interrupting. */}
+      <p role="status" className={`feed-status feed-${status}`}>{STATUS_TEXT[status]}</p>
       {error && <p role="alert" className="error">{error}</p>}
 
       {!live ? (
