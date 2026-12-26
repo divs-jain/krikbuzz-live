@@ -357,24 +357,35 @@ Automated tests use a fake AI (`server/test/fakeAi.js`) and never call Groq.
 **Commentary** (`server/src/ai/commentary.js`):
 
 - The simulator plans each innings in advance in the private `planned_balls` table. The leader
-  then makes **one AI call for the whole innings**: one line per ball, plus a summary with 3
-  highlights.
+  then makes **one AI call for the whole innings**: one line per ball, plus its pick of the 3
+  best summary facts.
 - It calls only while fans are connected, and at most once per innings, even across restarts:
   a row in `commentary_requests` claims the innings first.
 - After half the day's budget is used, only every third innings gets a call.
 - Our code checks every line before it can be shown (`checkLine`). Its numbers, player names
   and event words ("out", "four", "six", "wide", "no-ball", "free hit") must fit **that ball
   and earlier balls only**.
+- A line may not mention anything the ball data doesn't contain. That rules out shot type
+  (drive, pull, flick), direction or field position (covers, third man, the rope), fielders or
+  the keeper, the crowd, the pitch, the kind of delivery (short, yorker, spin) and the umpire.
+  The AI is told this, and our code rejects any line with such words (`mentionsMissingDetail`).
+  The templates follow the same rule, and a test runs every template through the same check.
 - A line that fails the check, or is not ready when its ball is bowled, is replaced by a
   template. The templates were written once by the AI during development, corrected by hand
   and committed in `templates.json`; our code fills in the names.
 - The ball is always sent first, on time. Its line follows as a separate message:
-  `{"type":"commentary","seq","text","source"}`. A summary follows the last ball of an
-  innings: `{"type":"summary",...}`.
+  `{"type":"commentary","seq","text","source"}`.
+- **Innings summary** (after the last ball, `{"type":"summary","text","highlights",...}`):
+  - Our code writes the summary sentence (score, overs, run rate, result of the chase) and
+    up to 10 true facts from the balls. Examples: "Over 2.3: X dismissed Y (caught)",
+    "Z top-scored with 31 off 14 balls", "Over 4 cost 17 runs".
+  - The AI only picks the best 3 facts **by number**. It writes no text in the summary.
+  - A pick that isn't 3 different numbers from the list is ignored, and our code picks
+    instead (wickets, top scorer and sixes first).
 - Lines and summaries are saved privately (`planned_commentary`) and read only for balls that
   have been bowled. No route or message reads `planned_balls`.
 
-Measured with one real call: 31 of 31 lines passed the check. The call took 1.9 s and used
+Measured with one real call (before the missing-detail rule): 31 of 31 lines passed the check. The call took 1.9 s and used
 about 3,600 tokens, so about 50 innings a day get AI commentary.
 
 **Ask the match** (`server/src/ai/ask.js`), `POST /ask {question}` → `{answer}`. No login,

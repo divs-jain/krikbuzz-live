@@ -1,81 +1,81 @@
 {
   "dot": [
-    "{bowler} keeps it tight, {batter} can't get it away",
-    "Dot ball. {bowler} on the money, tension builds",
-    "{batter} defends solidly, no run",
-    "{bowler} beats the bat! {batter} plays and misses",
-    "Good length from {bowler}, {batter} blocks it",
-    "{bowler} squeezes in another dot, {batter} stays patient"
+    "{bowler} to {batter}, no run",
+    "Dot ball from {bowler}, {batter} can't score",
+    "No run for {batter}, {bowler} keeps it tight",
+    "{batter} is kept quiet by {bowler}, dot ball",
+    "Nothing off that one, {bowler} to {batter}",
+    "Another dot, {bowler} building pressure on {batter}"
   ],
   "single": [
-    "{batter} nudges {bowler} into the gap for a single",
-    "Quick single, {batter} rotates the strike",
-    "{batter} works it off the pads for one",
-    "{batter} dabs it to third man and scampers through",
-    "Pushed into the covers, {batter} takes one",
-    "{batter} taps {bowler} and darts across for a single"
+    "{batter} takes a single off {bowler}",
+    "One run for {batter}, the score moves to {score}",
+    "Single taken, {batter} rotates the strike",
+    "{bowler} to {batter}, one run",
+    "{batter} picks up a single, {score}",
+    "Quick single for {batter} off {bowler}"
   ],
   "two": [
-    "{batter} flicks it into the gap and comes back for two",
-    "Good running! {batter} turns one into two",
-    "{batter} drives {bowler} through the covers for a couple",
-    "{batter} hustles back for the second, two runs",
-    "Placed into the deep, {batter} picks up two",
-    "{batter} works {bowler} away and they run two"
+    "{batter} runs two off {bowler}",
+    "Two runs for {batter}, score {score}",
+    "Good running, {batter} comes back for the second",
+    "{bowler} to {batter}, two runs",
+    "{batter} adds a couple, {score}",
+    "They run two, {batter} keeps the board moving"
   ],
   "three": [
-    "{batter} times it well, the fielder cuts it off: three runs",
+    "Three runs for {batter} off {bowler}",
+    "{batter} runs three, score {score}",
     "Excellent running, {batter} gets three",
-    "{batter} drives {bowler} into the deep and they run three",
-    "Chased down just short of the rope, {batter} takes three",
-    "{batter} finds the gap, three to the total",
-    "{batter} pushes hard for the third and makes it"
+    "{bowler} to {batter}, three runs",
+    "The batters run three, {batter} on the move",
+    "Three more to the total, {score}"
   ],
   "four": [
-    "FOUR! {batter} cracks {bowler} to the rope",
-    "{batter} finds the boundary, that raced away for four",
-    "Shot! {batter} drives {bowler} through the covers for four",
-    "FOUR! {batter} pulls it hard, no stopping that",
-    "{batter} threads the gap, four runs",
-    "Too short from {bowler}, {batter} punishes it for four"
+    "FOUR! {batter} hits {bowler} for four",
+    "Four runs for {batter}, score {score}",
+    "{batter} finds the boundary off {bowler}",
+    "FOUR! {batter} takes four off {bowler}",
+    "Boundary for {batter}, {score}",
+    "{bowler} goes for four, {batter} cashes in"
   ],
   "six": [
-    "SIX! {batter} launches {bowler} into the stands",
-    "{batter} clears the rope with ease, that's six",
-    "Massive hit! {batter} sends {bowler} over long-on for six",
-    "SIX! {batter} picks the length early and goes big",
-    "{batter} goes downtown, six more",
-    "Up, up and away! {batter} hits {bowler} for six"
+    "SIX! {batter} hits {bowler} for six",
+    "Maximum! {batter} takes six off {bowler}",
+    "Six runs for {batter}, score {score}",
+    "SIX! {batter} goes big against {bowler}",
+    "{bowler} is hit for six by {batter}",
+    "Huge hit for six from {batter}, {score}"
   ],
   "wide": [
-    "Wide. {bowler} strays down the leg side",
-    "{bowler} loses his line, the umpire signals wide",
-    "Too wide outside off, an extra run",
-    "Wide called, {bowler} will have to bowl that again",
-    "{bowler} sprays it wide, a gift for the batting side",
-    "Down the leg side from {bowler}, wide"
+    "Wide from {bowler}, an extra run",
+    "{bowler} bowls a wide, {score}",
+    "Wide called, {bowler} has to bowl it again",
+    "An extra to the total, wide from {bowler}",
+    "Wide. One more ball for {bowler} in this over",
+    "{bowler} gives away a wide"
   ],
   "no_ball": [
-    "No-ball! {bowler} oversteps, free hit coming up",
-    "{bowler} overstepped, that's a no-ball and a free hit next",
-    "No-ball from {bowler}, the batting side will enjoy the free hit",
-    "Front foot no-ball, {bowler} gives away an extra",
-    "{bowler} oversteps, extra run and a free hit to follow",
-    "No-ball called, pressure on {bowler} now"
+    "No-ball from {bowler}, free hit next",
+    "{bowler} bowls a no-ball, the next ball is a free hit",
+    "No-ball! An extra run and a free hit to come",
+    "No-ball called on {bowler}, {score}",
+    "{bowler} concedes a no-ball, free hit coming up",
+    "No-ball, and {batter} gets a free hit next"
   ],
   "bye": [
-    "Byes! It beats {batter} and the keeper, they run",
-    "The keeper misses it, byes added",
-    "Past everyone, the batters pinch byes",
-    "{batter} lets it go, the keeper fumbles, byes",
-    "Byes taken as it slips past the keeper",
-    "Extras: it beats the keeper and they run"
+    "Byes! No run off the bat, but they run",
+    "Byes added to the total, {score}",
+    "No run off the bat for {batter}, byes taken",
+    "Byes taken off {bowler}",
+    "{bowler} to {batter}, byes",
+    "Extras: byes, score {score}"
   ],
   "wicket": [
     "OUT! {batter} goes, {kind}, {bowler} strikes",
     "Wicket! {bowler} gets {batter}, {kind}",
     "{batter} has to walk, {kind}. Big moment for {bowler}",
-    "Gone! {batter} is out {kind}, {bowler} celebrates",
+    "Gone! {batter} is out {kind}, {bowler} has the wicket",
     "{bowler} breaks through! {batter} departs, {kind}",
     "That's out! {batter} {kind}, score now {score}"
   ]

@@ -10,7 +10,10 @@ import { MatchHub } from '../src/realtime/hub.js';
 import { AiBudget } from '../src/ai/budget.js';
 import { MODELS } from '../src/ai/models.js';
 import { makeRandom } from '../src/cricket/random.js';
-import { CommentaryService, checkLine, templateLine, templateSummary } from '../src/ai/commentary.js';
+import {
+  CommentaryService, checkLine, templateLine, buildSummary, summaryFacts, codePick, validPick, mentionsMissingDetail,
+} from '../src/ai/commentary.js';
+import { readFileSync } from 'node:fs';
 import { ballFacts } from '../src/ai/facts.js';
 import { answerQuestion, loopData, runFunction, keywordPick, numbersOk, REFUSAL } from '../src/ai/ask.js';
 import { getTeam } from '../../shared/cricket/teams.js';
@@ -30,13 +33,14 @@ function makeSim() {
   return sim;
 }
 
-// A fake commentator: a safe line for every ball it is given, plus a summary.
+// A fake commentator: a safe line for every ball it is given, plus a pick of 3 summary facts.
 function goodCommentator({ text } = {}) {
   return (args) => {
     const facts = JSON.parse(args.user).balls;
     return {
       lines: facts.map((f) => ({ ball: f.ball, text: text ?? `${f.bowler} to ${f.batter}, ${f.score}` })),
-      summary: { text: 'A lively innings.', highlights: ['Good start', 'Tight middle overs', 'Strong finish'] },
+      highlights: [1, 2, 3],
+      summary: { text: 'Invented text that must never be shown' },
     };
   };
 }
@@ -73,8 +77,8 @@ test('checkLine allows only facts of this ball and earlier ones', () => {
   const balls = sampleInnings();
   const facts = ballFacts(balls, 30);
   const [first, second, third] = getTeam('Mumbai Meteors').battingOrder;
-  assert.equal(checkLine(`${first} pushes for one, 1/0`, balls, facts, 0), true);
-  assert.equal(checkLine(`${first} pushes for one, 7/1`, balls, facts, 0), false, 'a later score');
+  assert.equal(checkLine(`${first} takes one, 1/0`, balls, facts, 0), true);
+  assert.equal(checkLine(`${first} takes one, 7/1`, balls, facts, 0), false, 'a later score');
   assert.equal(checkLine(`${third} is waiting to come in`, balls, facts, 0), false, 'a player who appears later');
   assert.equal(checkLine('Out! What a delivery', balls, facts, 0), false, 'a wicket that did not happen');
   assert.equal(checkLine(`${second} is out, bowled`, balls, facts, 1), true);
@@ -89,9 +93,91 @@ test('templates are filled in, never leave a placeholder and are the same for th
     assert.doesNotMatch(line, /[{}]/);
     assert.equal(templateLine(ball), line);
   }
-  const summary = templateSummary(sampleInnings(), 30);
-  assert.equal(summary.highlights.length, 3);
-  assert.match(summary.text, /made 7\/1/);
+});
+
+test('lines may not mention anything missing from the ball data', () => {
+  const balls = sampleInnings();
+  const facts = ballFacts(balls, 30);
+  const [, , third] = getTeam('Mumbai Meteors').battingOrder;
+  const invented = [
+    `${third} drives it through the covers for six`,
+    `${third} pulls a short ball for six`,
+    `${third} lofts it over long-on for six`,
+    `Six! Into the stands, the crowd goes wild`,
+    `${third} hits six, the keeper can only watch`,
+    `Six on a flat pitch`,
+    `${third} sweeps the spinner for six`,
+    `${third} clears the rope, six`,
+    `Six! Over square leg`,
+    `A yorker, but ${third} still hits six`,
+  ];
+  for (const line of invented) {
+    assert.equal(mentionsMissingDetail(line), true, line);
+    assert.equal(checkLine(line, balls, facts, 2), false, line);
+  }
+  for (const line of [`SIX! ${third} hits it for six, 7/1`, `Maximum for ${third}`, 'Six more, the score moves to 7/1']) {
+    assert.equal(checkLine(line, balls, facts, 2), true, line);
+  }
+  // Whole words only: these are fine.
+  assert.equal(mentionsMissingDetail('Two overs left, wickets in hand, a covering score'), false);
+});
+
+// One ball of each kind, as the only ball of an innings.
+function oneBall(event, extra = {}) {
+  const [a, b] = getTeam('Mumbai Meteors').battingOrder;
+  const kinds = {
+    dot: { runsBat: 0 }, single: { runsBat: 1 }, two: { runsBat: 2 }, three: { runsBat: 3 },
+    four: { runsBat: 4 }, six: { runsBat: 6 },
+    wide: { extraType: 'wide', extraRuns: 1 }, no_ball: { extraType: 'no_ball', extraRuns: 1 },
+    bye: { extraType: 'bye', extraRuns: 1 },
+    wicket: { isWicket: true, wicketKind: 'caught', playerOut: a },
+  };
+  const ball = {
+    seq: 1, runNo: 1, innings: 1, over: 1, ballInOver: 1, ballIndex: 0, battingTeam: 'Mumbai Meteors',
+    bowlingTeam: 'Chennai Comets', bowler: getTeam('Chennai Comets').battingOrder[9], striker: a, nonStriker: b,
+    runsBat: 0, extraType: null, extraRuns: 0, isWicket: false, wicketKind: null, playerOut: null, freeHit: false,
+    target: null, ...kinds[event], ...extra,
+  };
+  ball.score = { runs: ball.runsBat + ball.extraRuns, wickets: ball.isWicket ? 1 : 0 };
+  return ball;
+}
+
+test('every template passes the same checks as an AI line', () => {
+  const templates = JSON.parse(readFileSync(new URL('../src/ai/templates.json', import.meta.url), 'utf8'));
+  for (const [event, list] of Object.entries(templates)) {
+    const variants = event === 'wicket' ? ['caught', 'bowled', 'lbw', 'stumped'].map((k) => ({ wicketKind: k })) : [{}];
+    for (const extra of variants) {
+      for (let i = 0; i < list.length; i++) {
+        const ball = oneBall(event, { ...extra, seq: i });
+        const line = templateLine(ball);
+        assert.equal(checkLine(line, [ball], ballFacts([ball], 30), 0), true, `${event}: ${line}`);
+      }
+    }
+  }
+});
+
+test('summary: our code writes the sentence and the facts; the AI only picks 3 by number', () => {
+  const balls = sampleInnings();
+  const [first, , third] = getTeam('Mumbai Meteors').battingOrder;
+  const facts = summaryFacts(balls, 30).map((f) => f.text);
+  assert.ok(facts.length >= 3 && facts.length <= 10);
+  assert.ok(facts.includes(`${third} top-scored with 6 off 1 ball`));
+  assert.ok(facts.some((f) => f.includes('dismissed') && f.includes('(bowled)')));
+  assert.ok(!facts.join(' ').includes(first + ' top'), 'no false facts');
+
+  const ai = buildSummary(balls, 30, validPick([3, 1, 2], facts.length));
+  assert.equal(ai.source, 'ai');
+  assert.deepEqual(ai.highlights, [facts[0], facts[1], facts[2]]);
+  assert.equal(ai.text, 'Mumbai Meteors made 7/1 in 0.3 overs (run rate 14.00).');
+
+  // A bad pick is ignored: our code picks instead.
+  for (const bad of [[1, 1, 2], [1, 2], [1, 2, 99], ['best', 'two', 'three'], 'all', null, [0, 1, 2]]) {
+    assert.equal(validPick(bad, facts.length), null, JSON.stringify(bad));
+  }
+  const code = buildSummary(balls, 30, null);
+  assert.equal(code.source, 'template');
+  assert.deepEqual(code.highlights, codePick(summaryFacts(balls, 30)).map((i) => facts[i]));
+  assert.equal(code.text, ai.text);
 });
 
 // ── Commentary service ──────────────────────────────────────────────────────
@@ -221,7 +307,10 @@ test('each ball is followed by its commentary, live and in a replay, then a summ
   assert.ok(lines.slice(1).every((l) => l.source === 'ai'));
   const summary = fan.messages.find((m) => m.type === 'summary');
   assert.equal(summary.source, 'ai');
-  assert.equal(summary.highlights.length, 3);
+  const inningsBalls = sim.balls.filter((b) => b.runNo === 1 && b.innings === 1);
+  const facts = summaryFacts(inningsBalls, 30).map((f) => f.text);
+  assert.deepEqual(summary.highlights, facts.slice(0, 3)); // the fake AI picked facts 1, 2, 3
+  assert.doesNotMatch(JSON.stringify(summary), /Invented/);
 
   // The scoreboard has the same lines for its recent balls.
   const view = await (await fetch(`${baseUrl}/api/matches/demo`)).json();

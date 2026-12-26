@@ -6,10 +6,12 @@
 //   - when an innings starts, or the first fan connects, if it has no call yet (then only
 //     for its balls not bowled yet).
 //   - After half the day's budget is used, only every third innings, to save some for later.
-// One call returns a line for every ball plus a summary with 3 highlights.
+// One call returns a line for every ball, plus the numbers of the 3 best summary facts.
 //
 // Every line is checked before use (checkLine): its numbers, player names and event words
-// must fit that ball and earlier ones only. A line that fails, or is not ready when its ball
+// must fit that ball and earlier ones only, and it may not mention anything the ball data
+// does not have (shot type, direction, fielders, crowd, pitch...).
+// The summary is written by our code: its sentence and ~10 true facts. The AI only picks 3. A line that fails, or is not ready when its ball
 // is bowled, is replaced by a template. Nothing is shown before its ball is bowled: lineFor()
 // is only called for bowled balls, summaryFor() only when the innings has ended.
 
@@ -61,62 +63,152 @@ export function checkLine(line, balls, facts, i) {
   if (numbersIn(line).some((n) => !allowed.has(String(Number(n))))) return false;
   const appeared = appearedBy(balls, i);
   if (playersIn(line).some((name) => !appeared.has(name))) return false;
+  if (mentionsMissingDetail(line)) return false;
   return EVENT_WORDS.every(([words, fits]) => !words.test(line) || fits(balls[i]));
 }
 
-// Is this AI summary allowed? Numbers and names from this innings only.
-export function checkSummary(summary, balls, facts) {
-  if (!summary || typeof summary.text !== 'string' || !Array.isArray(summary.highlights)) return false;
-  const parts = [summary.text, ...summary.highlights];
-  if (summary.highlights.length !== 3 || parts.some((p) => typeof p !== 'string' || p.length === 0 || p.length > 240)) return false;
-  const allowed = allowedNumbers(facts);
-  const appeared = appearedBy(balls, balls.length - 1);
-  return parts.every((p) =>
-    numbersIn(p).every((n) => allowed.has(String(Number(n)))) && playersIn(p).every((name) => appeared.has(name)));
+// Words about things our ball data does not contain: shot type, direction, fielders, the crowd,
+// the pitch, the kind of delivery or the umpire. A line with any of them is invented detail.
+// Whole words only, so "overs" or "wicket" never match "over" or "wick".
+const NOT_IN_DATA = new RegExp(
+  '\\b(' + [
+    // shot types
+    'drives?', 'driven', 'drove', 'driving', 'cuts?', 'cutting', 'pull(s|ed|ing)?', 'hook(s|ed)?',
+    'sweep(s|ing)?', 'swept', 'flick(s|ed)?', 'glance[sd]?', 'edge[sd]?', 'nick(s|ed)?', 'slog(s|ged)?',
+    'scoop(s|ed)?', 'loft(s|ed)?', 'dab(s|bed)?', 'nudge[sd]?', 'punch(es|ed)?', 'smash(es|ed)?',
+    'heave[sd]?', 'tap(s|ped)?', 'push(es|ed)?', 'block(s|ed)?', 'defend(s|ed)?', 'defen[cs]e',
+    'leaves?', 'paddle[sd]?', 'ramp(s|ed)?', 'uppercut', 'steer(s|ed)?', 'guide[sd]?', 'clip(s|ped)?',
+    'whip(s|ped)?', 'shots?', 'miss(es|ed)?', 'beaten', 'beats?',
+    // direction and field positions
+    'covers?', 'point', 'mid-?wicket', 'mid-?on', 'mid-?off', 'long-?on', 'long-?off', 'third man',
+    'fine leg', 'square', 'straight', '(leg|off|on)[- ]?side', 'deep', 'gaps?', 'ropes?', 'fence',
+    'stands', 'sight ?screen', 'downtown', 'behind', 'outside off', 'pads',
+    // fielders
+    'fielders?', 'fielding', 'keeper', 'wicket-?keeper', 'slips?', 'gully', 'catch(es)?', 'dropped',
+    'misfield(ed)?', 'throws?', 'dive[sd]?', 'diving',
+    // crowd, ground, conditions, umpire
+    'crowds?', 'fans', 'spectators', 'stadium', 'ground', 'outfield', 'pitch(es)?', 'surface', 'turf',
+    'weather', 'rain', 'sun', 'dew', 'sky', 'umpires?',
+    // kind of delivery
+    'yorkers?', 'bouncers?', 'short', 'full', 'full toss', 'length', 'line', 'spin(s|ner)?', 'turn(s|ed)?',
+    'seam', 'swing(s|ing)?', 'pace', 'slower', 'googly', 'cutter', 'overstep(s|ped)?', 'front foot',
+  ].join('|') + ')\\b',
+  'i'
+);
+
+export function mentionsMissingDetail(line) {
+  return NOT_IN_DATA.test(line);
 }
 
-// A summary written by our code: score, top scorer, best bowler, and the 3 biggest moments.
-export function templateSummary(balls, maxLegalBalls) {
+// ── Innings summary ─────────────────────────────────────────────────────────
+// Our code writes the summary sentence and about 10 true facts from the balls. The AI only
+// picks the best 3 facts by number; it writes no text. If it fails, our code picks.
+
+const at = (b) => `Over ${b.over - 1}.${b.ballInOver}`;
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`; // count(1, 'ball', 'balls') -> '1 ball'
+
+// Up to 10 facts, each { text, weight } (weight: how our code ranks it when it picks).
+export function summaryFacts(balls, maxLegalBalls) {
+  const state = replayInnings(balls, maxLegalBalls).at(-1);
+  const facts = [];
+  const batters = Object.values(state.batters).filter((b) => b.balls > 0)
+    .sort((a, b) => b.runs - a.runs || a.balls - b.balls);
+  const bowlers = Object.values(state.bowlers).sort((a, b) => b.wickets - a.wickets || a.runs - b.runs);
+
+  for (const b of balls.filter((x) => x.isWicket).slice(0, 4)) {
+    facts.push({ text: `${at(b)}: ${b.bowler} dismissed ${b.playerOut} (${b.wicketKind})`, weight: 5 });
+  }
+  for (const b of balls.filter((x) => x.runsBat === 6).slice(0, 3)) {
+    facts.push({ text: `${at(b)}: ${b.striker} hit ${b.bowler} for six`, weight: 4 });
+  }
+  if (batters[0]) {
+    facts.push({ text: `${batters[0].name} top-scored with ${batters[0].runs} off ${count(batters[0].balls, 'ball', 'balls')}`, weight: 6 });
+  }
+  if (batters[1]) facts.push({ text: `${batters[1].name} made ${batters[1].runs} off ${count(batters[1].balls, 'ball', 'balls')}`, weight: 2 });
+  if (bowlers[0]?.wickets > 0) {
+    facts.push({ text: `${bowlers[0].name} took ${bowlers[0].wickets} for ${bowlers[0].runs}`, weight: 5 });
+  }
+
+  // Runs per over: the most expensive one, and a maiden if there was one.
+  const overs = new Map();
+  for (const b of balls) {
+    const o = overs.get(b.over) ?? { over: b.over, bowler: b.bowler, runs: 0, legal: 0 };
+    o.runs += b.runsBat + b.extraRuns;
+    if (b.extraType !== 'wide' && b.extraType !== 'no_ball') o.legal += 1;
+    overs.set(b.over, o);
+  }
+  const list = [...overs.values()];
+  const dear = [...list].sort((a, b) => b.runs - a.runs || a.over - b.over)[0];
+  if (dear) facts.push({ text: `Over ${dear.over}, bowled by ${dear.bowler}, cost ${count(dear.runs, 'run', 'runs')}`, weight: 3 });
+  const maiden = list.find((o) => o.runs === 0 && o.legal === 6);
+  if (maiden) facts.push({ text: `${maiden.bowler} bowled a maiden in over ${maiden.over}`, weight: 3 });
+
+  const fours = batters.reduce((n, b) => n + b.fours, 0);
+  const sixes = batters.reduce((n, b) => n + b.sixes, 0);
+  facts.push({ text: `${count(fours, 'four', 'fours')} and ${count(sixes, 'six', 'sixes')} in the innings`, weight: 1 });
+  const e = state.extras;
+  facts.push({ text: `Extras: ${e.wides + e.noBalls + e.byes} (${count(e.wides, 'wide', 'wides')}, ${count(e.noBalls, 'no-ball', 'no-balls')}, ${count(e.byes, 'bye', 'byes')})`, weight: 0 });
+  return facts.slice(0, 10);
+}
+
+// The summary sentence, always written by our code.
+export function summaryText(balls, maxLegalBalls) {
   const state = replayInnings(balls, maxLegalBalls).at(-1);
   const last = balls.at(-1);
-  const top = Object.values(state.batters).sort((a, b) => b.runs - a.runs || a.balls - b.balls)[0];
-  const best = Object.values(state.bowlers).sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)[0];
-  const text =
-    `${last.battingTeam} made ${state.runs}/${state.wickets} in ${formatOvers(state.legalBalls)} overs. ` +
-    `Top scorer: ${top.name} ${top.runs} (${top.balls}). Best bowling: ${best.name} ${best.wickets}-${best.runs}.`;
+  let text = `${last.battingTeam} made ${state.runs}/${state.wickets} in ${formatOvers(state.legalBalls)} overs ` +
+    `(run rate ${runRate(state.runs, state.legalBalls).toFixed(2)}).`;
+  if (last.target !== null) {
+    const short = last.target - state.runs;
+    text += short <= 0
+      ? ` They reached the target of ${last.target}.`
+      : ` They finished ${short} ${short === 1 ? 'run' : 'runs'} short of the target of ${last.target}.`;
+  }
+  return text;
+}
 
-  const weight = (b) => (b.isWicket ? 3 : b.runsBat === 6 ? 2 : b.runsBat === 4 ? 1 : 0);
-  const moments = balls.filter((b) => weight(b) > 0).sort((a, b) => weight(b) - weight(a) || a.ballIndex - b.ballIndex).slice(0, 3)
-    .sort((a, b) => a.ballIndex - b.ballIndex)
-    .map((b) => {
-      const at = `Over ${b.over - 1}.${b.ballInOver}`;
-      if (b.isWicket) return `${at}: ${b.bowler} took the wicket of ${b.playerOut} (${b.wicketKind})`;
-      return `${at}: ${b.striker} hit ${b.bowler} for ${b.runsBat === 6 ? 'six' : 'four'}`;
-    });
-  const extras = state.extras.wides + state.extras.noBalls + state.extras.byes;
-  const fillers = [
-    `Run rate ${runRate(state.runs, state.legalBalls).toFixed(2)}`,
-    `Extras: ${extras}`,
-    `${top.name} faced ${top.balls} balls`,
-  ];
-  while (moments.length < 3) moments.push(fillers[moments.length]);
-  return { text, highlights: moments };
+// Our code's pick: the 3 facts with the highest weight (earlier facts first on a tie).
+export function codePick(facts) {
+  return facts.map((f, i) => ({ ...f, i })).sort((a, b) => b.weight - a.weight || a.i - b.i).slice(0, 3)
+    .map((f) => f.i).sort((a, b) => a - b);
+}
+
+// The AI's pick, checked: exactly 3 different fact numbers (1-based) that exist.
+export function validPick(pick, factCount) {
+  if (!Array.isArray(pick) || pick.length !== 3) return null;
+  const idx = pick.map((n) => Number(n) - 1);
+  if (idx.some((i) => !Number.isInteger(i) || i < 0 || i >= factCount)) return null;
+  if (new Set(idx).size !== 3) return null;
+  return idx.sort((a, b) => a - b);
+}
+
+// The whole summary. aiPick: 0-based fact indexes chosen by the AI, or null.
+export function buildSummary(balls, maxLegalBalls, aiPick = null) {
+  const facts = summaryFacts(balls, maxLegalBalls);
+  const pick = aiPick && aiPick.every((i) => i < facts.length) ? aiPick : codePick(facts);
+  return {
+    text: summaryText(balls, maxLegalBalls),
+    highlights: pick.map((i) => facts[i].text),
+    source: pick === aiPick ? 'ai' : 'template',
+  };
 }
 
 const SYSTEM = `You are a T20 cricket commentator. You get the facts of upcoming balls of one innings.
-Write one short, lively line (under 120 characters) for each ball, and an innings summary with
-exactly 3 highlights.
-Rules: each line may use ONLY the facts of that ball and earlier balls. Never hint at what
-happens on later balls. Use only numbers that appear in the facts, and only player names that
-have appeared so far. Do not invent statistics.
-Reply with JSON only: {"lines":[{"ball":<ball number>,"text":"..."}],
-"summary":{"text":"...","highlights":["...","...","..."]}}`;
+Write one short, lively line (under 120 characters) for each ball.
+Rules for every line:
+- Use ONLY the facts of that ball and earlier balls. Never hint at what happens on later balls.
+- Use only numbers that appear in the facts, and only player names that have appeared so far.
+- Do not mention anything that is not in the facts: no shot type (drive, cut, pull, flick...),
+  no direction or field position (covers, point, third man, deep, the rope...), no fielders or
+  keeper, no crowd, no pitch or ground, no kind of delivery (short, full, yorker, spin...), no
+  umpire. Say who bowled, who batted, what happened, the runs and the score.
+Then pick the 3 best highlights of the innings from "summaryFacts" by their number "n".
+Reply with JSON only: {"lines":[{"ball":<ball number>,"text":"..."}],"highlights":[n,n,n]}`;
 
 export class CommentaryService {
   constructor({ db, ai, simulator, budget, hasFans = () => false, timeoutMs = 20_000, log = console }) {
     Object.assign(this, { db, ai, simulator, budget, hasFans, timeoutMs, log });
     this.lines = new Map(); // "run/innings/ballIndex" -> checked AI line (private until bowled)
-    this.summaries = new Map(); // "run/innings" -> checked AI summary (private until the innings ends)
+    this.summaries = new Map(); // "run/innings" -> the AI's 3 fact numbers, 0-based (private until the innings ends)
     this.decided = new Map(); // "run/innings/ballIndex" -> the line shown for a bowled ball (decided once)
     this.pending = Promise.resolve(); // background work, for tests to wait on
 
@@ -183,6 +275,8 @@ export class CommentaryService {
       target: balls[0].target,
       scoreBeforeTheseBalls: first > 0 ? facts[first - 1].score : '0/0',
       balls: facts.slice(first),
+      // Our code's facts about the whole innings; the AI only picks 3 by number.
+      summaryFacts: summaryFacts(balls, this.maxLegalBalls()).map((f, i) => ({ n: i + 1, text: f.text })),
     });
     let reply;
     try {
@@ -206,14 +300,14 @@ export class CommentaryService {
       rows.push([balls[i].ballIndex, item.text]);
       good += 1;
     }
-    const summaryOk = checkSummary(reply.summary, balls, facts);
-    if (summaryOk) this.summaries.set(`${runNo}/${innings}`, { text: reply.summary.text, highlights: reply.summary.highlights });
-    await this.store(runNo, innings, rows, summaryOk ? reply.summary : null);
+    const pick = validPick(reply.highlights, summaryFacts(balls, this.maxLegalBalls()).length);
+    if (pick) this.summaries.set(`${runNo}/${innings}`, pick);
+    await this.store(runNo, innings, rows, pick);
     this.log.info(`Commentary: ${good} of ${balls.length - first} AI lines kept for ${runNo}/${innings}`);
   }
 
   // Saved privately, so a new leader can use them after a handover.
-  async store(runNo, innings, rows, summary) {
+  async store(runNo, innings, rows, pick) {
     const matchId = this.simulator.matchId;
     for (const [ballIndex, text] of rows) {
       await this.db.query(
@@ -222,10 +316,10 @@ export class CommentaryService {
         [matchId, runNo, innings, ballIndex, text]
       );
     }
-    if (summary) {
+    if (pick) {
       await this.db.query(
         `UPDATE commentary_requests SET summary = $4 WHERE match_id = $1 AND run_no = $2 AND innings = $3`,
-        [matchId, runNo, innings, JSON.stringify({ text: summary.text, highlights: summary.highlights })]
+        [matchId, runNo, innings, JSON.stringify({ pick })]
       );
     }
   }
@@ -243,7 +337,9 @@ export class CommentaryService {
       'SELECT run_no, innings, summary FROM commentary_requests WHERE match_id = $1 AND run_no >= $2 AND summary IS NOT NULL',
       [sim.matchId, fromRun]
     );
-    for (const r of sums.rows) this.summaries.set(`${r.run_no}/${r.innings}`, r.summary);
+    for (const r of sums.rows) {
+      if (Array.isArray(r.summary.pick)) this.summaries.set(`${r.run_no}/${r.innings}`, r.summary.pick);
+    }
   }
 
   // For a bowled ball only. Decided the first time it is asked, so the live feed, replays and
@@ -262,9 +358,8 @@ export class CommentaryService {
   // Only once the innings has ended. inningsBalls: its bowled balls.
   summaryFor(inningsBalls) {
     const last = inningsBalls.at(-1);
-    const ai = this.summaries.get(`${last.runNo}/${last.innings}`);
-    if (ai) return { ...ai, source: 'ai' };
-    return { ...templateSummary(inningsBalls, this.maxLegalBalls()), source: 'template' };
+    const pick = this.summaries.get(`${last.runNo}/${last.innings}`) ?? null;
+    return buildSummary(inningsBalls, this.maxLegalBalls(), pick);
   }
 
   // Remove memory of old loops (called when old loops are deleted).

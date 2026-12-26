@@ -29,7 +29,7 @@ import * as store from '../simulator/store.js';
 import * as predictionStore from '../predictions/store.js';
 import { toPublicBall } from '../matches/ballJson.js';
 import { endsOver, endsInnings } from '../../../shared/predictions.js';
-import { templateLine, templateSummary } from '../ai/commentary.js';
+import { templateLine, buildSummary } from '../ai/commentary.js';
 
 export class MatchHub {
   constructor({
@@ -182,7 +182,7 @@ export class MatchHub {
         : (await store.loadRunBalls(this.db, this.matchId, ball.runNo)).map(toPublicBall).filter((b) => b.innings === ball.innings);
       const summary = this.commentary
         ? this.commentary.summaryFor(inningsBalls)
-        : { ...templateSummary(inningsBalls, this.oversPerInnings * 6), source: 'template' };
+        : buildSummary(inningsBalls, this.oversPerInnings * 6); // our code picks the highlights
       const json = JSON.stringify({
         type: 'summary', matchId: this.matchId, runNo: ball.runNo, innings: ball.innings,
         battingTeam: ball.battingTeam, ...summary,
