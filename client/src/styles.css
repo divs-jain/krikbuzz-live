@@ -91,3 +91,155 @@ button:focus-visible {
   background: #fde8e8;
   border: 1px solid #f3b4b4;
 }
+
+/* ── Top bar ─────────────────────────────────────────────────────────────── */
+
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 16px;
+  background: #0b6e4f;
+  color: #fff;
+}
+
+.top-bar button {
+  margin: 0;
+}
+
+.top-bar .brand {
+  min-height: 44px;
+  padding: 0;
+  font-size: 1.1rem;
+  background: none;
+}
+
+.top-bar .link,
+.top-bar .who {
+  color: #fff;
+}
+
+/* ── Scoreboard ──────────────────────────────────────────────────────────── */
+
+h2 {
+  font-size: 1rem;
+  margin: 20px 0 8px;
+}
+
+.score-card {
+  padding: 16px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid #d8dce2;
+}
+
+.score-card p {
+  margin: 0;
+}
+
+.batting-team {
+  font-weight: 600;
+  color: #4b5563;
+}
+
+.score {
+  font-size: 2.6rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.overs {
+  font-size: 1.1rem;
+  font-weight: 400;
+  color: #4b5563;
+}
+
+.target,
+.result,
+.free-hit {
+  margin-top: 8px !important;
+  font-weight: 600;
+}
+
+.result {
+  color: #0b6e4f;
+}
+
+.free-hit {
+  color: #8b1111;
+}
+
+.players {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 16px 0 0;
+}
+
+.players dt {
+  font-size: 0.8rem;
+  color: #4b5563;
+}
+
+.players dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  min-width: 40px;
+  padding: 8px;
+  border-radius: 999px;
+  text-align: center;
+  font-weight: 700;
+  background: #e5e7eb;
+}
+
+.chip-boundary {
+  background: #cdeedd;
+  color: #064e36;
+}
+
+.chip-wicket {
+  background: #8b1111;
+  color: #fff;
+}
+
+.chip-extra {
+  background: #fff4cc;
+  color: #5c4400;
+}
+
+.recent {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recent li {
+  padding: 8px 0;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.ball-over {
+  display: inline-block;
+  min-width: 2.5em;
+  font-weight: 700;
+  color: #4b5563;
+}
+
+.previous {
+  margin-top: 20px;
+  color: #4b5563;
+}

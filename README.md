@@ -161,12 +161,78 @@ stored:
 
 `user` is always `{id, email, name, role}`. Every error is `{"error": "<message>"}`.
 
+### Simulator
+
+- Each innings is generated in advance into `planned_balls` (private: never read by any route).
+  "Bowling" a ball copies the next planned ball into `balls` (public). The next innings is
+  planned when the current one starts, so there is never a pause.
+- A ball is bowled about every 2.5 s, with no pauses between overs, innings or loops.
+- The next ball is always "the first planned ball after the last saved ball". After a restart
+  or a failed save, the simulator just asks again and gets the same ball: nothing is skipped
+  or bowled twice. `UNIQUE (match_id, run_no, innings, ball_index)` on `balls` is a second guard.
+- **One simulator only:** a lease row in `simulator_leases`. The leader renews it in the same
+  SQL statement that saves each ball, and the ball is inserted only if the renewal succeeded.
+  Another server takes over when no ball has been saved for 10 s. A stale leader that wakes up
+  finds its save inserts nothing, sees another owner, and stops. On SIGTERM (Render deploys)
+  the leader releases the lease, so the new server takes over within about a second.
+- **Memory:** the leader keeps the current loop's balls and the upcoming plan in memory and
+  answers the scoreboard and recent `/balls` from it. It reads the database only when it takes
+  the lead or after an error. A server without the lease reads the database, with a 1-second
+  scoreboard cache.
+- Timer balls and admin `bowl` requests go through one queue, so they never run together.
+- `seq` always increases but can skip numbers (a failed insert uses one up). Clients should
+  ask for `seq > lastSeq`, never `lastSeq + 1`.
+
+Admin route `POST /api/matches/:id/simulate`:
+
+| Body | Effect |
+|---|---|
+| `{"action":"bowl"}` | Bowls the next ball now and returns `{ball}`. The timer keeps running. |
+| `{"action":"speed","msPerBall":1000}` | 500–2,500 ms per ball, back to 2,500 ms after 2 minutes. |
+
+There is no pause: the demo must always bowl at least every 3 seconds. Errors: 400 bad body,
+404 unknown match, 503 simulator not running on this server.
+
+### Scoring rules
+
+| Event | Runs | Legal ball | Ball faced | Against bowler | Strike |
+|---|---|---|---|---|---|
+| Runs off the bat | runs | yes | yes | yes | swaps on 1 or 3 |
+| Wide | 1 extra | no | no | yes | no change |
+| No-ball | 1 extra + bat runs | no | yes | yes | swaps on odd bat runs; next ball is a free hit |
+| Byes | extras | yes | yes | no | swaps on 1 |
+| Wicket | 0 | yes | yes | yes, and the wicket | new batter on strike |
+| 6th legal ball | | | | | batters swap ends |
+
+An innings ends after 5 overs (30 legal balls), at 10 wickets, or when the chasing team reaches
+the target (even mid-over). Run rate = runs × 6 / legal balls, 0 when there are none.
+
+### Free-plan bandwidth estimate
+
+Supabase egress (database → server), one fan tab open nonstop for 30 days:
+
+| Traffic | Size | Per month |
+|---|---|---|
+| Saving a ball (one statement, reply about 170 bytes) | 34,560 balls a day | about 180 MB |
+| Planning an innings (about 1,080 a day) and deleting old loops (about 540 a day) | under 300 bytes each | about 7 MB |
+| Reloads after a restart or takeover (about 45 KB each, say 10 a day) | | about 14 MB |
+| Scoreboard requests | answered from the leader's memory | 0 |
+| **Total** | | **about 0.2 GB** (limit 5 GB; our own budget 2.5 GB) |
+
+Render bandwidth (server → fans) is the tighter limit until step 4: the scoreboard response is
+about 1 KB gzipped plus 0.3 KB of headers, every 3 s, so one tab open nonstop is about
+1.1 GB a month. The page stops refreshing while its tab is hidden. Step 4's WebSocket sends
+only new balls (about 300 bytes each), about 0.3 GB a month per nonstop tab.
+
 ## Assumptions
 
 - Format: 5 overs per innings, 2 innings per loop, a ball about every 2.5 s with no pauses.
 - Predictions: "3 points for the next one" is read as **either neighbouring bucket**
   (`0-5` ↔ `6-10` ↔ `11+`). Predicting `0-5` when the over made `11+` scores 0.
 - Signup returns 201 (a new user was created); login returns 200.
+- Cricket: no run-outs, leg-byes, wides that run to the boundary, or super overs. No wicket can
+  fall on a free hit, and a free hit carries over a wide or no-ball. 5 bowlers bowl one over each.
+- `over` is 1-based (the first over is 1); the score shows overs as completed overs, e.g. `2.5`.
 - If the database is ever moved, the data and the `seq` value are copied so `seq` continues.
 
 ## Free-plan limits

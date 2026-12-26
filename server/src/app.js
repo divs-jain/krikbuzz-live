@@ -10,7 +10,9 @@ import { matchesRouter } from './routes/matches.js';
 
 const clientDist = fileURLToPath(new URL('../../client/dist/', import.meta.url));
 
-export function createApp() {
+// simulators: { matchId: Simulator }, given by index.js. Tests may leave it out.
+// viewCacheMs: how long a server without the simulator reuses a scoreboard (tests use 0).
+export function createApp({ simulators = {}, viewCacheMs = 1000 } = {}) {
   const app = express();
 
   app.use(compression({ threshold: 1024 })); // gzip responses bigger than 1 KB
@@ -21,7 +23,7 @@ export function createApp() {
   });
 
   app.use('/api/auth', authRouter);
-  app.use('/api/matches', matchesRouter);
+  app.use('/api/matches', matchesRouter({ simulators, viewCacheMs }));
 
   // Unknown /api routes get a JSON 404, not the React page.
   app.use('/api', (req, res) => {

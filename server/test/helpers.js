@@ -21,15 +21,17 @@ const { createApp } = await import('../src/app.js');
 export { pool };
 
 // Starts the app on a free port. Returns the base URL and a stop function.
-export async function startServer() {
+// options go to createApp (for example { simulators }).
+export async function startServer(options) {
   await runMigrations();
-  const server = http.createServer(createApp());
+  const server = http.createServer(createApp(options));
   await new Promise((resolve) => server.listen(0, resolve));
   const baseUrl = `http://localhost:${server.address().port}`;
 
-  async function stop() {
+  // keepPool: true when another test server still uses the shared pool.
+  async function stop({ keepPool = false } = {}) {
     await new Promise((resolve) => server.close(resolve));
-    await pool.end();
+    if (!keepPool) await pool.end();
   }
   return { baseUrl, stop };
 }
@@ -37,6 +39,18 @@ export async function startServer() {
 // Deletes all users and restarts their ids at 1.
 export async function resetUsers() {
   await pool.query('TRUNCATE users RESTART IDENTITY CASCADE');
+}
+
+// Deletes all balls, plans and leases, and restarts seq at 1 (test database only).
+export async function resetMatchData() {
+  await pool.query('TRUNCATE balls, planned_balls, simulator_leases RESTART IDENTITY');
+}
+
+// A logger that prints nothing, so simulator messages don't clutter test output.
+export const quietLog = { info() {}, error() {} };
+
+export function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // Sends a request and returns { status, body }. body is the parsed JSON.

@@ -93,9 +93,20 @@ with **no pauses** between overs, innings or loops, so there is always a ball wi
 - On connect: start listening for live balls first and hold them, send missed balls from the
   database, send the held balls, then go live. Skip any ball with `seq <= lastSent`.
 - After a server restart, the simulator continues from the saved state.
+- Only one server bowls: a lease row (`simulator_leases`) renewed with every saved ball, in the
+  same statement as the insert. Another server takes over when no ball was saved for 10 s; a
+  stale leader notices on its next save and stops. On SIGTERM the leader releases the lease.
+- The leader keeps the current loop's balls and upcoming planned balls in memory and builds the
+  scoreboard from them. It reads the database only when it takes the lead or after an error.
+  A server without the lease reads the database, with a 1-second scoreboard cache.
+- Timer balls and admin "bowl" go through one queue, never together. An insert that adds no row
+  is not a new ball. Admin speed (500–2,500 ms) returns to 2,500 ms after 2 minutes.
+- `seq` increases but may skip numbers (a failed insert uses one up). Clients use `seq > last`.
 
 ### Scoring
 - Wides and no-balls add runs but are not legal balls. Overs count legal balls only.
+- Scoring is pure functions in `server/src/cricket/` (no database code). A no-ball gives a free
+  hit; it carries over if the free hit is a wide or no-ball. No run-outs, leg-byes or super overs.
 - Run rate = runs * 6 / legal balls. Handle zero legal balls.
 - Example: 20 runs from 17 legal balls is 2.5 overs and a run rate of 7.06.
 

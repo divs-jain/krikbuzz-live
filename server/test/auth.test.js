@@ -193,11 +193,16 @@ test('simulate: a fan sending role "admin" in the body still gets 403', async ()
   assert.equal(res.status, 403);
 });
 
-test('simulate: an admin gets past the guard (501 until step 3)', async () => {
+test('simulate: an admin gets past the guard', async () => {
   const { body } = await signup(fan);
   await pool.query("UPDATE users SET role = 'admin' WHERE id = $1", [body.user.id]);
-  const res = await request(baseUrl, 'POST', '/api/matches/demo/simulate', { token: body.token });
-  assert.equal(res.status, 501);
+  const res = await request(baseUrl, 'POST', '/api/matches/demo/simulate', {
+    token: body.token,
+    body: { action: 'bowl' },
+  });
+  // This test server has no simulator, so the admin passes the guard and gets 503.
+  assert.equal(res.status, 503);
+  assert.deepEqual(res.body, { error: 'Simulator is not running on this server' });
 });
 
 test('simulate: removing admin role works at once, with the same token', async () => {

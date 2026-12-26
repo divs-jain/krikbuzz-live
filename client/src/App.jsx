@@ -1,60 +1,64 @@
-// Chooses which screen to show. No router library: one "view" variable decides.
+// The top bar plus one screen. No router library: one "view" variable decides.
 import { useEffect, useState } from 'react';
 import { api, getToken, clearToken } from './api.js';
 import LoginPage from './LoginPage.jsx';
 import SignupPage from './SignupPage.jsx';
+import Scoreboard from './Scoreboard.jsx';
 
 export default function App() {
-  // view: 'loading' | 'login' | 'signup' | 'home'
-  const [view, setView] = useState(getToken() ? 'loading' : 'login');
+  // view: 'match' | 'login' | 'signup'
+  const [view, setView] = useState('match');
   const [user, setUser] = useState(null);
+  const [checkingLogin, setCheckingLogin] = useState(Boolean(getToken()));
 
   // On page load: if a token is saved, ask the server who it belongs to.
   useEffect(() => {
     if (!getToken()) return;
     api('/api/auth/me')
-      .then((data) => {
-        setUser(data.user);
-        setView('home');
-      })
-      .catch(() => {
-        clearToken(); // expired or invalid: log in again
-        setView('login');
-      });
+      .then((data) => setUser(data.user))
+      .catch(() => clearToken()) // expired or invalid: just show "Log in"
+      .finally(() => setCheckingLogin(false));
   }, []); // [] = run once, when the page first appears
 
   function handleLoggedIn(newUser) {
     setUser(newUser);
-    setView('home');
+    setView('match');
   }
 
   function handleLogout() {
     clearToken();
     setUser(null);
-    setView('login');
-  }
-
-  if (view === 'loading') {
-    return (
-      <main className="page">
-        <p role="status">Loading…</p>
-      </main>
-    );
-  }
-  if (view === 'signup') {
-    return <SignupPage onLoggedIn={handleLoggedIn} onShowLogin={() => setView('login')} />;
-  }
-  if (view === 'login') {
-    return <LoginPage onLoggedIn={handleLoggedIn} onShowSignup={() => setView('signup')} />;
   }
 
   return (
-    <main className="page">
-      <h1>Krikbuzz Live</h1>
-      <p>
-        Logged in as <strong>{user.name}</strong> ({user.role})
-      </p>
-      <button type="button" onClick={handleLogout}>Log out</button>
-    </main>
+    <>
+      <header className="top-bar">
+        <button type="button" className="brand" onClick={() => setView('match')}>
+          Krikbuzz Live
+        </button>
+        {checkingLogin ? null : user ? (
+          <span className="who">
+            {user.name} ({user.role}){' '}
+            <button type="button" className="link" onClick={handleLogout}>Log out</button>
+          </span>
+        ) : (
+          view === 'match' && (
+            <button type="button" className="link" onClick={() => setView('login')}>Log in</button>
+          )
+        )}
+      </header>
+
+      {view === 'login' && (
+        <LoginPage onLoggedIn={handleLoggedIn} onShowSignup={() => setView('signup')} />
+      )}
+      {view === 'signup' && (
+        <SignupPage onLoggedIn={handleLoggedIn} onShowLogin={() => setView('login')} />
+      )}
+      {view === 'match' && (
+        <main className="page">
+          <Scoreboard />
+        </main>
+      )}
+    </>
   );
 }
