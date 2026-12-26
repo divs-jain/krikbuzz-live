@@ -131,7 +131,7 @@ const LIVELY_WORDS = [
   [/\b(pressure|squeez\w*|tight|stranglehold)\b/i, (b, f) => f.dotStreak >= 3 || f.dotsBefore >= 3 || Number(f.requiredRate) >= 12],
   [/\b(big hit|huge|massive|monster|launch\w*)\b/i, (b) => b.runsBat === 6],
   [/\b(fifty|half-century|milestone|landmark|brings up)\b/i, (b, f) => f.milestone !== null],
-  [/\b(in a row|on the trot|consecutive|another dot)\b/i, (b, f) => f.dotStreak >= 2],
+  [/\b(in a row|on the trot|consecutive|another dot|dot after dot)\b/i, (b, f) => f.dotStreak >= 2],
   [/\b(another boundary|back-to-back|boundaries)\b/i, (b, f) => f.overBoundaries >= 2 && (b.runsBat === 4 || b.runsBat === 6)],
   [/\b(partnership|stand)\b/i, (b, f) => f.partnershipRuns >= 10],
   [/\b(chase|chasing|target|needs?|needed|required|asking rate)\b/i, (b) => b.target !== null],
@@ -285,10 +285,37 @@ const SCORE_OR_OVER = [
   /\b\d+\.\d\b/, // an over like 3.4 (a rate like 8.31 has two decimals)
   /\bovers?\s+\d+\b|\b\d+(st|nd|rd|th)?\s+overs?\b/i, // over 4, 4th over, 3 overs
 ];
+// AI lines contain no numbers at all, as digits or words: a number the AI writes can be
+// attached to the wrong player or total, and our check can't tell. Only "single", "four"
+// and "six" are allowed, and only as this ball's own event. (Templates keep their numbers:
+// our code fills them in.)
+const NUMBER_WORDS = new RegExp('\\b(' + [
+  'zero', 'nil', 'nought', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
+  'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen',
+  'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety', 'hundred', 'thousand',
+  'century', 'half-century', 'dozen', 'couple', 'pair', 'once', 'twice', 'thrice', 'double', 'triple',
+  'treble', 'single', 'singles', 'fours', 'sixes', 'first', 'second', 'third', 'fourth', 'fifth',
+  'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'hat-trick',
+].join('|') + ')\\b', 'gi');
+const EVENT_NUMBER_WORDS = {
+  single: (b) => eventOf(b) === 'single',
+  four: (b) => b.runsBat === 4,
+  six: (b) => b.runsBat === 6,
+};
+// We don't know the players' pronouns, so AI lines use names instead.
+const PRONOUNS = /\b(he|his|him|himself|she|her|hers|herself)\b/i;
+
+export function hasNumber(line, ball) {
+  if (/\d/.test(line)) return true;
+  return [...line.matchAll(NUMBER_WORDS)].some(([word]) => !EVENT_NUMBER_WORDS[word.toLowerCase()]?.(ball));
+}
+
 export function checkAiLine(line, balls, facts, i) {
   if (!checkLine(line, balls, facts, i)) return false;
   if (BOWLER_TO_BATTER.test(line)) return false;
-  return !SCORE_OR_OVER.some((re) => re.test(line));
+  if (SCORE_OR_OVER.some((re) => re.test(line))) return false;
+  if (hasNumber(line, balls[i])) return false;
+  return !PRONOUNS.test(line);
 }
 
 // The first three words of a line's wording (names and numbers ignored).
@@ -298,7 +325,11 @@ const SYSTEM = `You are a T20 cricket commentator. You get the facts of upcoming
 Write one short, lively line (under 120 characters) for each ball.
 Rules for every line:
 - Use ONLY the facts of that ball and earlier balls. Never hint at what happens on later balls.
-- Use only numbers that appear in the facts, and only player names that have appeared so far.
+- Use only player names that have appeared so far.
+- Write NO numbers at all, neither digits nor words (no "two", "fifty", "second", "couple"...).
+  The only exceptions: "single", "four" or "six" for what happened on that ball. Use the
+  number facts to choose your words (a big chase, a long run of dots), never to quote them.
+- Never use he, his, him, she or her: use the player's name.
 - Do not mention anything that is not in the facts: no shot type (drive, cut, pull, flick...),
   no direction or field position (covers, point, third man, deep, the rope...), no fielders or
   keeper, no crowd, no pitch or ground, no kind of delivery (short, full, yorker, spin...), no
@@ -320,11 +351,11 @@ Rules for every line:
   of 10 or more; "target", "needed" or "chase" only in a chase.
 - Vary your sentences: never start two lines the same way or reuse the same wording.
 - Examples of the tone (copy the tone, not the words):
-  "Back-to-back dots, and Joshi is keeping this quiet."
-  "SIX! Reddy goes big and moves to 9."
+  "Dot after dot, and Joshi is keeping this quiet."
+  "SIX! Reddy goes big."
   "Gupta gives away a wide, a free run for the chase."
-  "Out! Joshi strikes, and Pillai is gone for 12."
-  "Just a single, but it brings the target down to 24."
+  "Out! Joshi strikes, and Pillai is gone."
+  "Just a single, but it eases the chase."
 Then pick the 3 best highlights of the innings from "summaryFacts" by their number "n".
 Reply with JSON only: {"lines":[{"ball":<ball number>,"text":"..."}],"highlights":[n,n,n]}`;
 

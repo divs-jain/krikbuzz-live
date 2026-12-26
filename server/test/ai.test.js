@@ -242,11 +242,79 @@ test('AI lines: no "Bowler to Batter" opening, no team score or over number', ()
   ]) {
     assert.equal(checkAiLine(line, balls, facts, 2), false, line);
   }
-  assert.equal(checkAiLine(`SIX! ${surname(third)} goes big and moves to 6.`, balls, facts, 2), true);
+  assert.equal(checkAiLine(`SIX! ${surname(third)} goes big.`, balls, facts, 2), true);
   assert.equal(checkAiLine(`${third} goes big, six`, balls, facts, 2), true);
   // The existing checks still apply.
   assert.equal(checkAiLine(`SIX! ${third} clears the rope`, balls, facts, 2), false);
   assert.equal(firstWords(wordingKey('Out! Joshi strikes, and Pillai is gone')), firstWords(wordingKey('Out! Patil strikes again')));
+});
+
+test('AI lines: no numbers in digits or words, except single/four/six as the event; no he/his/him/she/her', () => {
+  const all = generated(20, 7);
+  const find = (cond) => {
+    for (const innings of all) {
+      const facts = ballFacts(innings, 30);
+      const i = innings.findIndex((b, k) => cond(b, facts[k]));
+      if (i >= 0) return { innings, facts, i, ball: innings[i] };
+    }
+    throw new Error('no such ball');
+  };
+  const ok = ({ innings, facts, i }, line) => checkAiLine(line, innings, facts, i);
+  const six = find((b) => b.runsBat === 6 && !b.extraType);
+  const four = find((b) => b.runsBat === 4 && !b.extraType);
+  const single = find((b) => b.runsBat === 1 && !b.extraType && !b.isWicket);
+  const dot = find((b, f) => f.dotStreak === 1 && f.dotsBefore === 0 && b.target === null);
+  const name = (x) => x.ball.striker.split(' ')[1];
+
+  // The event words are allowed for their own ball only.
+  assert.equal(ok(six, `SIX! ${name(six)} goes big.`), true);
+  assert.equal(ok(four, `Four more for ${name(four)}.`), true);
+  assert.equal(ok(single, `Just a single for ${name(single)}.`), true);
+  assert.equal(ok(dot, `Just a single for ${name(dot)}.`), false);
+  assert.equal(ok(four, `${name(four)} hits a six.`), false);
+  // Any other number, in digits or words, is rejected, even when it is true.
+  for (const line of [
+    `SIX! ${name(six)} moves to ${six.facts[six.i].batterRuns}.`,
+    `SIX! ${name(six)} goes big, two in the over.`,
+    `SIX! ${name(six)} brings up the fifty.`,
+    `SIX! The second big hit for ${name(six)}.`,
+    `SIX! ${name(six)} has a couple of these now.`,
+    `SIX! Twice in a row from ${name(six)}.`,
+    `SIX! ${name(six)} hits sixes for fun.`,
+    `SIX! A dozen needed now.`,
+  ]) {
+    assert.equal(ok(six, line), false, line);
+  }
+  // Pronouns.
+  for (const line of [`SIX! ${name(six)} and his big hit.`, 'SIX! He goes big.', 'SIX! Give him a cheer.', 'SIX! She goes big.', 'SIX! Her big hit.']) {
+    assert.equal(ok(six, line), false, line);
+  }
+  assert.equal(ok(six, `SIX! Therese... no, ${name(six)} goes big.`), true, 'whole words only');
+  // Templates keep their numbers (our code fills them in).
+  assert.match(pickTemplate(six.ball, { history: six.innings.slice(0, six.i + 1) }), /./);
+});
+
+test('AI lines: "pressure" and "tight" follow their rule', () => {
+  const all = generated(30, 8);
+  const find = (cond) => {
+    for (const innings of all) {
+      const facts = ballFacts(innings, 30);
+      const i = innings.findIndex((b, k) => cond(b, facts[k]));
+      if (i >= 0) return { innings, facts, i };
+    }
+    throw new Error('no such ball');
+  };
+  const ok = ({ innings, facts, i }, line) => checkAiLine(line, innings, facts, i);
+  const streak = find((b, f) => f.dotStreak >= 3 && b.target === null);
+  const after = find((b, f) => f.dotsBefore >= 3 && f.dotStreak === 0 && b.runsBat === 1 && !b.extraType && b.target === null);
+  const highRate = find((b, f) => Number(f.requiredRate) >= 12 && f.dotStreak <= 1 && f.dotsBefore < 3 && !b.isWicket);
+  const none = find((b, f) => f.dotStreak <= 1 && f.dotsBefore < 3 && b.target === null && b.runsBat === 0 && !b.extraType && !b.isWicket);
+  for (const word of ['The pressure is on', 'Tight from the bowler']) {
+    assert.equal(ok(streak, word), true, `${word} after a streak`);
+    assert.equal(ok(after, `${word} until now`), true, `${word} right after a streak`);
+    assert.equal(ok(highRate, `${word} in this chase`), true, `${word} with a high rate`);
+    assert.equal(ok(none, word), false, `${word} without support`);
+  }
 });
 
 test('an AI line that starts like one of the last 5 lines is replaced', async () => {
