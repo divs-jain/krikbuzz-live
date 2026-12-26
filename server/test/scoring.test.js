@@ -49,7 +49,7 @@ test('example over, ball by ball', () => {
     batters: {
       Opener: { name: 'Opener', runs: 5, balls: 6, fours: 1, sixes: 0, out: true, howOut: 'caught' },
       Asha: { name: 'Asha', runs: 6, balls: 4, fours: 0, sixes: 0, out: false, howOut: null },
-      Ben: { name: 'Ben', runs: 0, balls: 2, fours: 0, sixes: 0, out: false, howOut: null },
+      Ben: { name: 'Ben', runs: 0, balls: 0, fours: 0, sixes: 0, out: false, howOut: null }, // no balls faced yet
     },
   };
   const ben = () => s.batters.Ben;
@@ -72,9 +72,9 @@ test('example over, ball by ball', () => {
   step(runs(4), { score: '28/2', overs: '3.0', striker: 'Ben', freeHit: false });   // over ends: swap
   assert.equal(runRate(s.runs, s.legalBalls), 9.33);
 
-  // Ben faced the no-ball, the free hit and the bye (the wide doesn't count): 2 + 3 = 5 balls.
-  // His runs: only the 4 off the no-ball (byes are not the batter's runs).
-  assert.deepEqual(ben(), { name: 'Ben', runs: 4, balls: 5, fours: 1, sixes: 0, out: false, howOut: null });
+  // Ben faced 3 balls in this over: the no-ball, the free hit and the bye.
+  // The wide he faced doesn't count. His runs: only the 4 off the no-ball (byes are not his runs).
+  assert.deepEqual(ben(), { name: 'Ben', runs: 4, balls: 3, fours: 1, sixes: 0, out: false, howOut: null });
   assert.equal(s.batters.Asha.out, true);
   assert.equal(s.batters.Asha.howOut, 'bowled');
   // Bowler: 13 runs (the bye doesn't count), 1 wicket, 6 legal balls.
