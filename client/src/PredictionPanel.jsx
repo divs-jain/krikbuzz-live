@@ -14,6 +14,7 @@ export default function PredictionPanel({ matchId, view, user, onLogin, onStandi
   const [mine, setMine] = useState([]); // my latest predictions, newest over first
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const overs = view.match.oversPerInnings;
   const lastBall = view.loopBalls.at(-1) ?? null;
@@ -27,7 +28,7 @@ export default function PredictionPanel({ matchId, view, user, onLogin, onStandi
   }, [matchId, onStanding]);
 
   useEffect(() => {
-    if (user) loadMine().catch(() => {});
+    if (user) loadMine().then(() => setLoadFailed(false)).catch(() => setLoadFailed(true));
     else setMine([]);
   }, [user, loadMine]);
 
@@ -71,10 +72,10 @@ export default function PredictionPanel({ matchId, view, user, onLogin, onStandi
 
   if (!user) {
     return (
-      <section className="panel" aria-labelledby="predict-title">
+      <section className="section" aria-labelledby="predict-title">
         <h2 id="predict-title">Predict the next over</h2>
-        <p>Log in to predict how many runs the next over will make, and climb the leaderboard.</p>
-        <button type="button" className="primary" onClick={onLogin}>Log in to predict</button>
+        <p>Guess how many runs the next over will make. 10 points if you're right, 3 if you're one bucket away.</p>
+        <button type="button" className="btn btn-primary" onClick={onLogin}>Log in to predict</button>
       </section>
     );
   }
@@ -86,13 +87,19 @@ export default function PredictionPanel({ matchId, view, user, onLogin, onStandi
       view.loopBalls.some((b) => samePosition(b, p)) && overStatus(view.loopBalls, p, overs) === 'future'
   );
   const latestResult = mine.find((p) => p.status !== 'open');
+  const left = ballsBeforeLock(lastBall, view.loopBalls, overs);
 
   return (
-    <section className="panel" aria-labelledby="predict-title">
+    <section className="section" aria-labelledby="predict-title">
       <h2 id="predict-title">
-        Predict over {target.over} of innings {target.innings}
+        Over {target.over}, innings {target.innings}: how many runs?
       </h2>
-      <p className="hint">Runs in the whole over, extras included. 10 points if right, 3 if one bucket away.</p>
+      <p className="lock-timer">
+        {myPick ? 'Your pick is in.' : 'Pick before it starts.'}{' '}
+        <span className="pill">
+          {left === 0 ? 'Locks at the next ball' : `About ${left} ${left === 1 ? 'ball' : 'balls'} left`}
+        </span>
+      </p>
       <div className="buckets" role="group" aria-label={`Runs in over ${target.over}`}>
         {BUCKETS.map((bucket) => (
           <button
@@ -103,33 +110,45 @@ export default function PredictionPanel({ matchId, view, user, onLogin, onStandi
             disabled={Boolean(myPick) || sending}
             onClick={() => place(bucket)}
           >
-            {LABELS[bucket]}
+            <span className="bucket-runs">{LABELS[bucket]}</span>
             <span className="bucket-unit">runs</span>
           </button>
         ))}
       </div>
+      <p className="hint">All runs count, extras included.</p>
 
-      <div aria-live="polite">
-        {myPick && (
-          <p className="my-pick">
-            Your prediction: <strong>{LABELS[myPick.bucket]}</strong>. It locks when the over starts.
-          </p>
-        )}
+      {/* Only my own pick and result are announced, not every ball. */}
+      <div className="outcome" aria-live="polite">
+        {myPick && <p>You picked <strong>{LABELS[myPick.bucket]}</strong> for over {myPick.over}. It locks when the over starts.</p>}
         {locked && (
-          <p className="locked">
-            <span aria-hidden="true">🔒 </span>Over {locked.over} is being bowled. Predictions closed. Your pick:{' '}
-            <strong>{LABELS[locked.bucket]}</strong>
-          </p>
+          <p className="notice">Over {locked.over} is being bowled: your pick <strong>{LABELS[locked.bucket]}</strong> is locked.</p>
         )}
         {latestResult && (
-          <p className={`result-line result-${latestResult.status}`}>
+          <p className="notice">
             {latestResult.status === 'void'
-              ? `Over ${latestResult.over} of innings ${latestResult.innings} was not bowled (innings ended): void, 0 points.`
-              : `Over ${latestResult.over}: ${latestResult.overRuns} runs. You picked ${LABELS[latestResult.bucket]}: +${latestResult.points} points.`}
+              ? `Over ${latestResult.over} of innings ${latestResult.innings} was not bowled: void, 0 points.`
+              : <>Over {latestResult.over} made {latestResult.overRuns} runs. You picked {LABELS[latestResult.bucket]}:{' '}
+                  <span className="points">+{latestResult.points} points</span></>}
           </p>
         )}
-        {error && <p role="alert" className="error">{error}</p>}
       </div>
+      {loadFailed && (
+        <div className="alert" role="alert">
+          Couldn't load your predictions.
+          <button type="button" className="btn btn-secondary"
+            onClick={() => loadMine().then(() => setLoadFailed(false)).catch(() => {})}>Try again</button>
+        </div>
+      )}
+      {error && <p role="alert" className="alert">{error}</p>}
     </section>
   );
+}
+
+// Legal balls left in the current over, after which the next over (the one to predict) starts.
+// 0: the next ball starts it. Wides and no-balls add balls, so it is "about".
+function ballsBeforeLock(lastBall, loopBalls, overs) {
+  if (!lastBall || endsOver(lastBall, overs * 6)) return 0;
+  const legal = loopBalls.filter((b) => b.innings === lastBall.innings && b.over === lastBall.over &&
+    b.extraType !== 'wide' && b.extraType !== 'no_ball').length;
+  return Math.max(6 - legal, 0);
 }

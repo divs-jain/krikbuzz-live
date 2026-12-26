@@ -1,15 +1,38 @@
-// Top 20 fans by prediction points (all loops of this match), plus my own rank.
-export default function Leaderboard({ top, me, user }) {
+// Top 20 fans by prediction points (all loops of this match), with my row highlighted.
+// Loads once, then the server pushes a new top 20 over the WebSocket when it changes.
+import { useCallback, useEffect, useState } from 'react';
+import { api } from './api.js';
+
+export default function Leaderboard({ matchId, live, me, user }) {
+  const [loaded, setLoaded] = useState(null);
+  const [error, setError] = useState(false);
+
+  const load = useCallback(() => {
+    setError(false);
+    api(`/api/matches/${matchId}/leaderboard`)
+      .then((data) => setLoaded(data.leaderboard))
+      .catch(() => setError(true));
+  }, [matchId]);
+  useEffect(load, [load]);
+
+  const top = live ?? loaded;
   const isMe = (row) => user && me && row.name === user.name && row.rank === me.rank && row.points === me.points;
   const meInTop = top?.some(isMe);
 
   return (
-    <section className="panel" aria-labelledby="board-title">
+    <section className="section" aria-labelledby="board-title">
       <h2 id="board-title">Leaderboard</h2>
-      {top === null ? (
-        <p role="status">Loading leaderboard…</p>
+      {top === null && error ? (
+        <div className="alert" role="alert">
+          Couldn't load the leaderboard.
+          <button type="button" className="btn btn-secondary" onClick={load}>Try again</button>
+        </div>
+      ) : top === null ? (
+        <div aria-busy="true" aria-label="Loading the leaderboard">
+          {[0, 1, 2].map((i) => <span key={i} className="skeleton" />)}
+        </div>
       ) : top.length === 0 ? (
-        <p>No points yet. Predict an over to get on the board.</p>
+        <p className="empty"><strong>No points yet</strong>Predict an over to get on the board.</p>
       ) : (
         <table className="board">
           <caption className="visually-hidden">Top 20 fans by prediction points</caption>
@@ -30,10 +53,8 @@ export default function Leaderboard({ top, me, user }) {
           </tbody>
         </table>
       )}
-      {user && me && !meInTop && (
-        <p className="my-rank">You: #{me.rank}, {me.points} points</p>
-      )}
-      {user && !me && <p className="my-rank">Your points appear after your first scored prediction.</p>}
+      {user && me && !meInTop && <p className="notice">You: #{me.rank} with {me.points} points</p>}
+      {user && !me && top !== null && <p className="hint">Your points appear after your first scored prediction.</p>}
     </section>
   );
 }

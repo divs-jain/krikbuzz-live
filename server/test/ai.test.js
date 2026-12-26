@@ -697,3 +697,9 @@ test('POST /ask: 400, 404, answers without login, 429 after 20 a minute', async 
   assert.equal(res.status, 429);
   assert.ok(res.headers['retry-after']);
 });
+
+test('template lines say "1 ball", not "1 balls"', () => {
+  const ball = { bowler: 'Das', striker: 'Rao' };
+  assert.equal(fillTemplate('{needed} needed from {ballsLeft} balls', ball, { needed: 4, ballsLeft: 1 }), '4 needed from 1 ball');
+  assert.equal(fillTemplate('{needed} needed from {ballsLeft} balls', ball, { needed: 4, ballsLeft: 11 }), '4 needed from 11 balls');
+});

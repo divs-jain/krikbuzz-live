@@ -8,7 +8,7 @@
 // Never saved: login, signup, chat, predictions, Ask, the leaderboard, /balls, anything that
 // is not a GET, and the WebSocket (service workers do not see WebSockets).
 
-const CACHE = 'krikbuzz-v1';
+const CACHE = 'krikbuzz-v2';
 const SCOREBOARD = /^\/api\/matches\/[^/]+$/;
 
 self.addEventListener('install', () => self.skipWaiting()); // use a new version at once

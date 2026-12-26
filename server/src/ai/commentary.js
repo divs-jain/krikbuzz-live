@@ -54,7 +54,8 @@ export function fillTemplate(template, ball, f) {
     if (value === null || value === undefined) missing = true;
     return String(value);
   });
-  return missing ? null : text;
+  if (missing) return null;
+  return text.replace(/\b1 balls\b/g, '1 ball'); // "from 1 balls" reads wrong
 }
 
 const usesFacts = (template) => [...template.matchAll(/\{(\w+)\}/g)].some(([, key]) => !BASIC.has(key));

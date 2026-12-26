@@ -34,19 +34,20 @@ export default function App() {
     <>
       {/* Skip link: the first Tab press shows it, so keyboard users can jump past the top bar. */}
       <a className="skip-link" href="#main">Skip to content</a>
-      <header className="top-bar">
+      <header className="topbar">
         <button type="button" className="brand" onClick={() => setView('match')}>
-          Krikbuzz Live
+          <span className="brand-mark" aria-hidden="true" />
+          <span>Krikbuzz<span className="brand-light"> Live</span></span>
         </button>
         {checkingLogin ? null : user ? (
-          <span className="who">
-            {user.name} ({user.role}){' '}
-            <button type="button" className="link" onClick={handleLogout}>Log out</button>
+          <span className="account">
+            <span className="account-name">{user.name}{user.role === 'admin' ? ' · admin' : ''}</span>
+            <button type="button" className="btn-link" onClick={handleLogout}>Log out</button>
           </span>
+        ) : view === 'match' ? (
+          <button type="button" className="btn-link" onClick={() => setView('login')}>Log in</button>
         ) : (
-          view === 'match' && (
-            <button type="button" className="link" onClick={() => setView('login')}>Log in</button>
-          )
+          <button type="button" className="btn-link" onClick={() => setView('match')}>Back to match</button>
         )}
       </header>
 
@@ -57,7 +58,7 @@ export default function App() {
         <SignupPage onLoggedIn={handleLoggedIn} onShowLogin={() => setView('login')} />
       )}
       {view === 'match' && (
-        <main id="main" className="page">
+        <main id="main">
           <MatchPage user={user} onLogin={() => setView('login')} />
         </main>
       )}

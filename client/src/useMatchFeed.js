@@ -19,7 +19,7 @@
 //
 // We never connect with since=0: that would replay all 10 stored loops (about 290 KB).
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { buildMatchView, loopResult } from '../../shared/matchView.js';
 import { api } from './api.js';
 
@@ -36,6 +36,7 @@ export function useMatchFeed(matchId) {
   const [chat, setChat] = useState([]);
   const [connection, setConnection] = useState(0);
   const [offlineSavedAt, setOfflineSavedAt] = useState(null);
+  const retryRef = useRef(null); // "Try again" button: connect now instead of waiting
 
   useEffect(() => {
     // Everything below lives as long as this page shows this match.
@@ -59,6 +60,7 @@ export function useMatchFeed(matchId) {
       previousResult = data.previousResult;
       lastSeq = data.lastSeq;
       if (stopped) return;
+      setCommentary(Object.fromEntries((data.commentary ?? []).map((c) => [c.seq, c])));
       if (data.offlineSavedAt) {
         // The service worker answered with its saved copy: we are offline. Show it, and
         // load the real scoreboard again as soon as we can connect.
@@ -68,7 +70,6 @@ export function useMatchFeed(matchId) {
       }
       setOfflineSavedAt(null);
       setView(data);
-      setCommentary(Object.fromEntries((data.commentary ?? []).map((c) => [c.seq, c])));
     }
 
     function addBall(ball) {
@@ -195,6 +196,7 @@ export function useMatchFeed(matchId) {
       open();
     }
 
+    retryRef.current = handleOnline;
     open();
     const watchdog = setInterval(checkSilence, 1000);
     document.addEventListener('visibilitychange', handleVisibility);
@@ -211,7 +213,8 @@ export function useMatchFeed(matchId) {
     };
   }, [matchId]);
 
-  return { view, status, error, leaderboard, commentary, summary, chat, connection, offlineSavedAt };
+  const retryNow = () => retryRef.current?.();
+  return { view, status, error, leaderboard, commentary, summary, chat, connection, offlineSavedAt, retryNow };
 }
 
 // Keep the commentary of the newest 60 balls only, so a page open all day stays small.

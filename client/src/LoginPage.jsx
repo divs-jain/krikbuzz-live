@@ -1,5 +1,13 @@
 import { useState } from 'react';
 import { api, saveToken } from './api.js';
+import PasswordField from './PasswordField.jsx';
+
+// Server messages made friendlier for people.
+function friendly(err) {
+  if (err.status === 401) return 'Wrong email or password. Check them and try again.';
+  if (err.status === 429) return 'Too many failed tries. Wait a few minutes, then try again.';
+  return err.message;
+}
 
 export default function LoginPage({ onLoggedIn, onShowSignup }) {
   const [email, setEmail] = useState('');
@@ -16,49 +24,37 @@ export default function LoginPage({ onLoggedIn, onShowSignup }) {
       saveToken(data.token);
       onLoggedIn(data.user);
     } catch (err) {
-      setError(err.message);
+      setError(friendly(err));
       setLoading(false);
     }
   }
 
   return (
-    <main id="main" className="page">
-      <h1>Log in</h1>
-      <form onSubmit={handleSubmit}>
-        <label htmlFor="login-email">Email</label>
-        <input
-          id="login-email"
-          type="email"
-          autoComplete="email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-
-        <label htmlFor="login-password">Password</label>
-        <input
-          id="login-password"
-          type="password"
-          autoComplete="current-password"
-          required
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-
-        {/* role="alert": screen readers read the error out as soon as it appears */}
-        {error && <p role="alert" className="error">{error}</p>}
-
-        <button type="submit" disabled={loading}>
-          {loading ? 'Logging in…' : 'Log in'}
-        </button>
-      </form>
-
-      <p>
-        New here?{' '}
-        <button type="button" className="link" onClick={onShowSignup}>
-          Create an account
-        </button>
-      </p>
+    <main id="main" className="auth">
+      <div className="auth-card">
+        <h1>Log in</h1>
+        <form onSubmit={handleSubmit}>
+          <div className="field">
+            <label htmlFor="login-email">Email</label>
+            <input id="login-email" className="input" type="email" autoComplete="email" required
+              value={email} onChange={(e) => setEmail(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="login-password">Password</label>
+            <PasswordField id="login-password" autoComplete="current-password"
+              value={password} onChange={(e) => setPassword(e.target.value)} />
+          </div>
+          {/* role="alert": screen readers read the error out as soon as it appears */}
+          {error && <p role="alert" className="alert">{error}</p>}
+          <button type="submit" className="btn btn-primary" disabled={loading}>
+            {loading ? 'Logging in…' : 'Log in'}
+          </button>
+        </form>
+        <p className="auth-foot">
+          New here?{' '}
+          <button type="button" className="btn-link" onClick={onShowSignup}>Create an account</button>
+        </p>
+      </div>
     </main>
   );
 }
