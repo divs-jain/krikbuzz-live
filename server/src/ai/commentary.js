@@ -273,6 +273,27 @@ export function buildSummary(balls, maxLegalBalls, aiPick = null) {
   };
 }
 
+// How each AI line starts, in rotation by ball, so lines don't all have the same shape.
+const STYLES = ['event', 'batter', 'bowler', 'situation'];
+
+// Extra rules for AI lines (on top of checkLine): no "Bowler to Batter" opening, and no team
+// score or over number, which the page already shows.
+const BOWLER_TO_BATTER = new RegExp(`^\\W*(${NAME_PARTS.join('|')})(\\s+(${NAME_PARTS.join('|')}))?\\s+to\\b`, 'i');
+const SCORE_OR_OVER = [
+  /\b\d+\s*\/\s*\d+\b/, // a score like 28/1
+  /\b\d+\s+for\s+\d+\b/i, // 28 for 1
+  /\b\d+\.\d\b/, // an over like 3.4 (a rate like 8.31 has two decimals)
+  /\bovers?\s+\d+\b|\b\d+(st|nd|rd|th)?\s+overs?\b/i, // over 4, 4th over, 3 overs
+];
+export function checkAiLine(line, balls, facts, i) {
+  if (!checkLine(line, balls, facts, i)) return false;
+  if (BOWLER_TO_BATTER.test(line)) return false;
+  return !SCORE_OR_OVER.some((re) => re.test(line));
+}
+
+// The first three words of a line's wording (names and numbers ignored).
+export const firstWords = (key) => key.split(' ').slice(0, 3).join(' ');
+
 const SYSTEM = `You are a T20 cricket commentator. You get the facts of upcoming balls of one innings.
 Write one short, lively line (under 120 characters) for each ball.
 Rules for every line:
@@ -281,7 +302,13 @@ Rules for every line:
 - Do not mention anything that is not in the facts: no shot type (drive, cut, pull, flick...),
   no direction or field position (covers, point, third man, deep, the rope...), no fielders or
   keeper, no crowd, no pitch or ground, no kind of delivery (short, full, yorker, spin...), no
-  umpire. Say who bowled, who batted, what happened, the runs and the score.
+  umpire.
+- Never open with "Bowler to Batter". Never give the team score (like 28/1) or the over number
+  (like 3.4 or "over 4"): the page already shows them.
+- Each ball has a "style" that says how its line starts:
+  "event" = start with what happened (SIX!, Out!, Dot, Wide...),
+  "batter" = start with the batter's name, "bowler" = start with the bowler's name,
+  "situation" = start with the match situation (the chase, the streak, the partnership...).
 - Each ball also has facts you can use: dotStreak (dots in a row), dotsBefore, overBoundaries
   (fours and sixes in this over), batterRuns/batterBalls, milestone (25 or 50 just reached),
   partnershipRuns/partnershipBalls, bowlerWickets, and in a chase needed, ballsLeft and
@@ -292,6 +319,12 @@ Rules for every line:
   "another boundary" needs overBoundaries of 2 or more; "partnership" needs partnershipRuns
   of 10 or more; "target", "needed" or "chase" only in a chase.
 - Vary your sentences: never start two lines the same way or reuse the same wording.
+- Examples of the tone (copy the tone, not the words):
+  "Back-to-back dots, and Joshi is keeping this quiet."
+  "SIX! Reddy goes big and moves to 9."
+  "Gupta gives away a wide, a free run for the chase."
+  "Out! Joshi strikes, and Pillai is gone for 12."
+  "Just a single, but it brings the target down to 24."
 Then pick the 3 best highlights of the innings from "summaryFacts" by their number "n".
 Reply with JSON only: {"lines":[{"ball":<ball number>,"text":"..."}],"highlights":[n,n,n]}`;
 
@@ -366,7 +399,7 @@ export class CommentaryService {
       bowlingTeam: balls[0].bowlingTeam,
       target: balls[0].target,
       scoreBeforeTheseBalls: first > 0 ? facts[first - 1].score : '0/0',
-      balls: facts.slice(first),
+      balls: facts.slice(first).map((f) => ({ ...f, style: STYLES[(f.ball - 1) % STYLES.length] })),
       // Our code's facts about the whole innings; the AI only picks 3 by number.
       summaryFacts: summaryFacts(balls, this.maxLegalBalls()).map((f, i) => ({ n: i + 1, text: f.text })),
     });
@@ -387,7 +420,7 @@ export class CommentaryService {
     for (const item of Array.isArray(reply.lines) ? reply.lines : []) {
       const i = Number(item?.ball) - 1;
       if (!Number.isInteger(i) || i < first || i >= balls.length) continue;
-      if (!checkLine(item.text, balls, facts, i)) continue;
+      if (!checkAiLine(item.text, balls, facts, i)) continue;
       this.lines.set(`${runNo}/${innings}/${balls[i].ballIndex}`, item.text);
       rows.push([balls[i].ballIndex, item.text]);
       good += 1;
@@ -443,7 +476,9 @@ export class CommentaryService {
     // A line may not repeat the wording of any of the last 10 lines shown.
     const recent = new Set(this.recent);
     const ai = this.lines.get(key);
-    if (ai && !recent.has(wordingKey(ai))) {
+    // An AI line also may not start like any of the last 5 lines.
+    const starts = new Set(this.recent.slice(-5).map(firstWords));
+    if (ai && !recent.has(wordingKey(ai)) && !starts.has(firstWords(wordingKey(ai)))) {
       line = { text: ai, source: 'ai' };
     } else {
       const history = this.historyFor(ball);

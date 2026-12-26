@@ -12,7 +12,7 @@ import { MODELS } from '../src/ai/models.js';
 import { makeRandom } from '../src/cricket/random.js';
 import {
   CommentaryService, checkLine, templateLine, buildSummary, summaryFacts, codePick, validPick, mentionsMissingDetail,
-  fillTemplate, pickTemplate, wordingKey,
+  fillTemplate, pickTemplate, wordingKey, checkAiLine, firstWords,
 } from '../src/ai/commentary.js';
 import { generateInnings } from '../src/cricket/generate.js';
 import { toPlannedRow, toPublicBall } from '../src/matches/ballJson.js';
@@ -39,7 +39,7 @@ function makeSim() {
 // A fake commentator: a safe line for every ball it is given, plus a pick of 3 summary facts.
 // Its lines are worded 12 different ways, so none repeats within 10 lines.
 const MOODS = ['steady', 'calm', 'neat', 'brisk', 'lively', 'solid', 'crisp', 'bright', 'keen', 'swift', 'bold', 'busy'];
-const fakeLine = (f) => `${f.bowler} to ${f.batter}, ${f.score}, ${MOODS[f.ball % MOODS.length]}`;
+const fakeLine = (f) => `${MOODS[f.ball % MOODS.length]} work by ${f.batter}`;
 function goodCommentator({ text } = {}) {
   return (args) => {
     const facts = JSON.parse(args.user).balls;
@@ -230,6 +230,50 @@ test('no line repeats the wording of any of the last 10 lines', async () => {
   }
 });
 
+test('AI lines: no "Bowler to Batter" opening, no team score or over number', () => {
+  const balls = sampleInnings();
+  const facts = ballFacts(balls, 30);
+  const third = getTeam('Mumbai Meteors').battingOrder[2];
+  const bowler = balls[2].bowler;
+  const surname = (n) => n.split(' ')[1];
+  for (const line of [
+    `${bowler} to ${third}, six`, `${surname(bowler)} to ${surname(third)}, six`,
+    `SIX! ${third} hits it, 7/1`, `SIX! ${third} takes it to 7 for 1`, `SIX in 0.3`, `SIX! Over 1 is lively`,
+  ]) {
+    assert.equal(checkAiLine(line, balls, facts, 2), false, line);
+  }
+  assert.equal(checkAiLine(`SIX! ${surname(third)} goes big and moves to 6.`, balls, facts, 2), true);
+  assert.equal(checkAiLine(`${third} goes big, six`, balls, facts, 2), true);
+  // The existing checks still apply.
+  assert.equal(checkAiLine(`SIX! ${third} clears the rope`, balls, facts, 2), false);
+  assert.equal(firstWords(wordingKey('Out! Joshi strikes, and Pillai is gone')), firstWords(wordingKey('Out! Patil strikes again')));
+});
+
+test('an AI line that starts like one of the last 5 lines is replaced', async () => {
+  await resetMatchData();
+  const sim = makeSim();
+  await sim.tryAcquire();
+  const MORE = ['nicely', 'quietly', 'firmly', 'gladly', 'boldly', 'calmly', 'warmly', 'kindly', 'freely', 'neatly', 'deftly', 'fairly'];
+  // Every line starts "Well played by", with different words after it.
+  const ai = new FakeAi((args) => ({
+    lines: JSON.parse(args.user).balls.map((f) => ({ ball: f.ball, text: `Well played by ${f.batter}, ${MORE[f.ball % 12]}` })),
+    highlights: [1, 2, 3],
+  }));
+  const service = makeService(sim, ai);
+  const shown = [];
+  for (const ball of await bowlInnings(sim)) shown.push(service.lineFor(ball));
+  await service.pending;
+  for (const ball of await bowlInnings(sim)) shown.push(service.lineFor(ball));
+  const starts = shown.map((l) => firstWords(wordingKey(l.text)));
+  for (let i = 0; i < shown.length; i++) {
+    if (shown[i].source === 'ai') assert.ok(!starts.slice(Math.max(0, i - 5), i).includes(starts[i]), shown[i].text);
+  }
+  assert.ok(shown.some((l) => l.source === 'ai'));
+  // Each ball tells the AI its style, in rotation.
+  const styles = JSON.parse(ai.calls[0].user).balls.map((b) => b.style);
+  assert.deepEqual(styles.slice(0, 5), ['event', 'batter', 'bowler', 'situation', 'event']);
+});
+
 test('wording ignores names and numbers', () => {
   assert.equal(wordingKey('SIX! Arjun Rao hits Siddharth Das for six, 8/0'), wordingKey('SIX! Kabir Shah hits Varun Sethi for six, 21/3'));
   assert.notEqual(wordingKey('SIX! Arjun Rao hits Das for six'), wordingKey('Maximum! Arjun Rao takes six off Das'));
@@ -353,8 +397,7 @@ test('one AI call per innings; its checked lines are used for bowled balls', asy
   for (const ball of balls) {
     const line = service.lineFor(ball);
     assert.equal(line.source, 'ai');
-    assert.equal(line.text, fakeLine({ ball: ball.ballIndex + 1, bowler: ball.bowler, batter: ball.striker,
-      score: `${ball.score.runs}/${ball.score.wickets}` }));
+    assert.equal(line.text, fakeLine({ ball: ball.ballIndex + 1, batter: ball.striker }));
   }
   // Saved privately, so a new leader (or a restarted server) does not call again.
   const marker = await pool.query('SELECT count(*)::int AS n FROM commentary_requests');
