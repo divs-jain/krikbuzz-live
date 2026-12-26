@@ -1,6 +1,6 @@
 // useMatchFeed: the live scoreboard of one match, kept up to date over a WebSocket.
 //
-//   const { view, status, error } = useMatchFeed('demo');
+//   const { view, status, error, leaderboard } = useMatchFeed('demo');
 //   status: 'connecting' | 'live' | 'reconnecting' | 'error'
 //
 // How it works:
@@ -26,6 +26,7 @@ export function useMatchFeed(matchId) {
   const [view, setView] = useState(null);
   const [status, setStatus] = useState('connecting');
   const [error, setError] = useState('');
+  const [leaderboard, setLeaderboard] = useState(null); // top 20, sent by the server after each change
 
   useEffect(() => {
     // Everything below lives as long as this page shows this match.
@@ -104,6 +105,8 @@ export function useMatchFeed(matchId) {
           setStatus('live');
         } else if (message.type === 'ball') {
           addBall(message);
+        } else if (message.type === 'leaderboard') {
+          setLeaderboard(message.top);
         }
       };
 
@@ -178,5 +181,5 @@ export function useMatchFeed(matchId) {
     };
   }, [matchId]);
 
-  return { view, status, error };
+  return { view, status, error, leaderboard };
 }

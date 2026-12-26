@@ -109,7 +109,7 @@ test('since missing: new balls only', async () => {
   const old = await bowl(sim, 5);
 
   const fan = connectFan(wsUrl, 'matchId=demo');
-  await waitFor(() => fan.messages.length === 1, 5000, 'hello');
+  await waitFor(() => fan.messages.length >= 1, 5000, 'hello');
   assert.equal(fan.messages[0].lastSeq, old[4].seq);
   const fresh = await bowl(sim, 2);
   await waitFor(() => fan.balls.length === 2);
@@ -123,7 +123,7 @@ test('since ahead of the server: hello shows a lower lastSeq, then new balls onl
   const old = await bowl(sim, 3);
 
   const fan = connectFan(wsUrl, 'matchId=demo&since=999999');
-  await waitFor(() => fan.messages.length === 1);
+  await waitFor(() => fan.messages.length >= 1);
   assert.equal(fan.messages[0].lastSeq, old[2].seq); // lower than 999999: the browser reloads
   const fresh = await bowl(sim, 1);
   await waitFor(() => fan.balls.length === 1);
@@ -186,7 +186,13 @@ test('since=0 with 2,600 stored balls while balls keep coming: all of them, once
 
 test('the leader replays from memory: no database query', async () => {
   let queries = 0;
-  const countingDb = { query: (...args) => { queries += 1; return pool.query(...args); } };
+  // Counts queries on the balls table (the leaderboard read for a new fan is not a replay).
+  const countingDb = {
+    query: (sql, ...rest) => {
+      if (/\bballs\b/.test(sql)) queries += 1;
+      return pool.query(sql, ...rest);
+    },
+  };
   const sim = makeSim({ db: countingDb, keepRuns: 1000 });
   await sim.tryAcquire();
   await bowl(sim, 300);
@@ -269,7 +275,7 @@ test('a fan that stops reading during a replay is closed; other fans stay on tim
   });
 
   const normal = connectFan(wsUrl, 'matchId=demo');
-  await waitFor(() => normal.messages.length === 1);
+  await waitFor(() => normal.messages.length >= 1);
   const paused = connectFan(wsUrl, 'matchId=demo&since=0');
   paused.socket.on('open', () => paused.socket._socket.pause()); // stop reading from the network
   sim.startTimer();
@@ -292,7 +298,8 @@ test('a live fan too far behind is closed', async () => {
   let terminated = false;
   const socket = { readyState: WebSocket.OPEN, bufferedAmount: 5000, terminate: () => { terminated = true; }, send() {} };
   hub.fans.set(socket, { socket, state: 'live', held: [], lastSent: 0 });
-  hub.broadcast({ type: 'ball', seq: 1 });
+  hub.broadcast({ type: 'ball', seq: 1, ballInOver: 1, extraType: null, target: null,
+    score: { runs: 0, wickets: 0, legalBalls: 1 } });
   assert.equal(terminated, true);
   assert.equal(hub.fans.size, 0);
 });
@@ -300,13 +307,13 @@ test('a live fan too far behind is closed', async () => {
 test('shutdown closes fans with 1012, and big incoming messages are refused (1009)', async () => {
   const server = await startMatchServer();
   const chatty = connectFan(server.wsUrl, 'matchId=demo');
-  await waitFor(() => chatty.messages.length === 1);
+  await waitFor(() => chatty.messages.length >= 1);
   chatty.socket.send('x'.repeat(2000));
   await waitFor(() => chatty.closed !== null);
   assert.equal(chatty.closed, 1009);
 
   const fan = connectFan(server.wsUrl, 'matchId=demo');
-  await waitFor(() => fan.messages.length === 1);
+  await waitFor(() => fan.messages.length >= 1);
   await server.realtime.close();
   await waitFor(() => fan.closed !== null);
   assert.equal(fan.closed, 1012);

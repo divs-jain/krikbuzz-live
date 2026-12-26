@@ -31,6 +31,17 @@ export async function requireAuth(req, res, next) {
   req.user = result.rows[0];
   next();
 }
+// Like requireAuth, but a guest (no or bad token) may continue: req.user stays undefined.
+export async function optionalAuth(req, res, next) {
+  const [scheme, token] = (req.get('Authorization') || '').split(' ');
+  const userId = scheme === 'Bearer' && token ? readToken(token) : null;
+  if (userId !== null) {
+    const result = await pool.query('SELECT id, email, name, role FROM users WHERE id = $1', [userId]);
+    req.user = result.rows[0];
+  }
+  next();
+}
+
 export function requireAdmin(req, res, next) {
   if (req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Admins only' });

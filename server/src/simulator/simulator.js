@@ -14,6 +14,7 @@
 //   - Timer balls and admin "bowl" requests go through one queue, so they never run together.
 
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import * as store from './store.js';
 import { generateInnings } from '../cricket/generate.js';
 import { getTeam } from '../../../shared/cricket/teams.js';
@@ -30,7 +31,8 @@ function followingInnings(position) {
     : { runNo: position.run_no + 1, innings: 1 };
 }
 
-export class Simulator {
+// Events (EventEmitter): 'ball' after each new ball is saved, 'lead' when this server takes the lead.
+export class Simulator extends EventEmitter {
   constructor({
     db,
     matchId,
@@ -45,6 +47,7 @@ export class Simulator {
     keepRuns = 10, // loops of balls to keep (about 590 balls, 25 minutes, 290 KB): small, so replays are fast
     log = console,
   }) {
+    super();
     Object.assign(this, {
       db, matchId, random, retryMs, leaseTimeoutMs, acquireEveryMs, handoverPollMs, handoverFreshMs,
       speedResetMs, keepRuns, log,
@@ -60,7 +63,6 @@ export class Simulator {
     this.startupDone = false; // the handover request happens once, at the first standby tick
     this.handoverAskedAt = null; // Date.now() when our handover request was stored
     this.acquired = null; // { dbNow, localMs } from the last time we took the lead
-    this.onBall = null; // step 4: called with every new ball, after it is saved
     this.clearMemory();
   }
 
@@ -113,7 +115,8 @@ export class Simulator {
   async tryAcquire() {
     const got = await store.acquireLease(this.db, this.matchId, this.owner, this.leaseTimeoutMs);
     if (!got) return false;
-    if (!this.isLeader) {
+    const newLeader = !this.isLeader;
+    if (newLeader) {
       // Newly the leader: anything in memory may be out of date, so load it all again.
       this.log.info('Simulator: took the lead');
       this.clearMemory();
@@ -123,6 +126,7 @@ export class Simulator {
     this.handoverAskedAt = null;
     this.acquired = { dbNow: got.dbNow, localMs: Date.now() };
     await this.reload();
+    if (newLeader) this.emit('lead');
     return true;
   }
 
@@ -247,7 +251,7 @@ export class Simulator {
       const ball = toPublicBall({ ...next, ...saved });
       this.balls.push(ball);
       this.view = null;
-      this.onBall?.(ball);
+      this.emit('ball', ball); // listeners (hub, scorer) only queue work: they never delay us
       if (handoverTo && handoverTo !== this.owner) await this.handOver(handoverTo);
       return ball;
     } catch (err) {

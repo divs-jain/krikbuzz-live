@@ -7,12 +7,14 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { authRouter } from './routes/auth.js';
 import { matchesRouter } from './routes/matches.js';
+import { predictionsRouter } from './routes/predictions.js';
 
 const clientDist = fileURLToPath(new URL('../../client/dist/', import.meta.url));
 
 // simulators: { matchId: Simulator }, given by index.js. Tests may leave it out.
 // viewCacheMs: how long a server without the simulator reuses a scoreboard (tests use 0).
-export function createApp({ simulators = {}, viewCacheMs = 1000 } = {}) {
+// predictionTestDelayMs: tests only.
+export function createApp({ simulators = {}, viewCacheMs = 1000, predictionTestDelayMs = 0 } = {}) {
   const app = express();
 
   app.use(compression({ threshold: 1024 })); // gzip responses bigger than 1 KB
@@ -24,6 +26,7 @@ export function createApp({ simulators = {}, viewCacheMs = 1000 } = {}) {
 
   app.use('/api/auth', authRouter);
   app.use('/api/matches', matchesRouter({ simulators, viewCacheMs }));
+  app.use('/api/matches', predictionsRouter({ testDelayMs: predictionTestDelayMs }));
 
   // Unknown /api routes get a JSON 404, not the React page.
   app.use('/api', (req, res) => {

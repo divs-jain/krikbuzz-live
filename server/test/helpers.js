@@ -14,12 +14,12 @@ if (!localHosts.includes(dbUrl.hostname) || !dbName.endsWith('_test')) {
 }
 
 // Imported only after the guard passed.
-const { pool } = await import('../src/db/pool.js');
+const { pool, simulatorPool } = await import('../src/db/pool.js');
 const { runMigrations } = await import('../src/db/migrate.js');
 const { createApp } = await import('../src/app.js');
 const { attachWebSocket } = await import('../src/realtime/wsServer.js');
 
-export { pool };
+export { pool, simulatorPool };
 
 // Starts the app on a free port. Returns the base URL and a stop function.
 // options go to createApp (for example { simulators }). With options.hubs, the WebSocket
@@ -40,7 +40,7 @@ export async function startServer(options = {}) {
     if (realtime) await realtime.close();
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
-    if (!keepPool) await pool.end();
+    if (!keepPool) await Promise.all([pool.end(), simulatorPool.end()]);
   }
   return { baseUrl, wsUrl, realtime, stop };
 }
@@ -52,7 +52,9 @@ export async function resetUsers() {
 
 // Deletes all balls, plans and leases, and restarts seq at 1 (test database only).
 export async function resetMatchData() {
-  await pool.query('TRUNCATE balls, planned_balls, simulator_leases RESTART IDENTITY');
+  await pool.query(
+    'TRUNCATE balls, planned_balls, simulator_leases, predictions, prediction_totals RESTART IDENTITY'
+  );
 }
 
 // A logger that prints nothing, so simulator messages don't clutter test output.

@@ -18,10 +18,17 @@
 //   - On any other server: from the database, checked every pollMs while fans are connected.
 //   pump() asks the same function in both cases, so a handover (leader changes) needs nothing
 //   special: the hub just switches source at the next pump.
+//
+// Leaderboard: leaderboardCheckMs after a ball that ends an over (by then the leader has scored
+// it), the hub asks the database for a tiny "version" (the last scoring time). Only if it
+// changed does it read the top 20, and only if those differ from the last ones sent does it
+// send { type: 'leaderboard', top } to every fan. A new fan gets the latest one after hello.
 
 import { WebSocket } from 'ws';
 import * as store from '../simulator/store.js';
+import * as predictionStore from '../predictions/store.js';
 import { toPublicBall } from '../matches/ballJson.js';
+import { endsOver } from '../../../shared/predictions.js';
 
 export class MatchHub {
   constructor({
@@ -33,12 +40,16 @@ export class MatchHub {
     replayBufferLow = 64 * 1024, // wait until less than this is waiting to be sent to the fan
     replayStallMs = 30_000, // close a replaying fan whose waiting data has not gone down for this long
     maxBufferedBytes = 1024 * 1024, // close a live fan with more than this waiting to be sent
+    leaderboardCheckMs = 1000, // after an over ends, wait this long, then check the leaderboard
+    oversPerInnings = 5,
     log = console,
   }) {
     Object.assign(this, {
       db, matchId, simulator, pollMs, replayGroupSize, replayBufferLow, replayStallMs,
-      maxBufferedBytes, log,
+      maxBufferedBytes, leaderboardCheckMs, oversPerInnings, log,
     });
+    this.leaderboard = null; // { version, top, json } last sent to fans
+    this.leaderboardTimer = null;
     this.fans = new Map(); // socket -> { socket, state, held, lastSent }
     this.lastSent = 0; // the highest seq this hub has broadcast
     this.stale = true; // true: lastSent may be behind (no fans were connected), check before use
@@ -46,7 +57,7 @@ export class MatchHub {
     this.pumpAgain = false; // a new ball arrived while pumping: pump once more afterwards
     this.timer = null;
     this.jsonCache = new WeakMap(); // ball object -> its JSON text, so 50 fans cost one stringify
-    if (simulator) simulator.onBall = () => this.pump();
+    if (simulator) simulator.on('ball', () => this.pump());
   }
 
   // ── Starting and stopping ────────────────────────────────────────────────
@@ -63,6 +74,7 @@ export class MatchHub {
 
   stop() {
     clearInterval(this.timer);
+    clearTimeout(this.leaderboardTimer);
   }
 
   // ── Where balls come from: simulator memory if it can serve, else the database ──
@@ -134,6 +146,44 @@ export class MatchHub {
       if (fan.state === 'joining') fan.held.push(ball);
       else this.sendLive(fan, ball);
     }
+    if (endsOver(ball, this.oversPerInnings * 6)) {
+      clearTimeout(this.leaderboardTimer);
+      this.leaderboardTimer = setTimeout(() => this.refreshLeaderboard(), this.leaderboardCheckMs);
+    }
+  }
+
+  // ── Leaderboard ──────────────────────────────────────────────────────────
+
+  // Reads the top 20 if the version changed, and sends it to live fans if it is different.
+  async refreshLeaderboard() {
+    if (this.fans.size === 0) {
+      this.leaderboard = null; // nobody to tell: read it again when a fan connects
+      return;
+    }
+    try {
+      const version = await predictionStore.loadLeaderboardVersion(this.db, this.matchId);
+      if (this.leaderboard && this.leaderboard.version === version) return;
+      const top = await predictionStore.loadLeaderboard(this.db, this.matchId, 20);
+      const json = JSON.stringify({ type: 'leaderboard', matchId: this.matchId, top });
+      const changed = !this.leaderboard || this.leaderboard.json !== json;
+      this.leaderboard = { version, top, json };
+      if (!changed) return;
+      for (const fan of this.fans.values()) {
+        if (fan.state === 'live' && fan.socket.readyState === WebSocket.OPEN) fan.socket.send(json);
+      }
+    } catch (err) {
+      this.log.error(`Hub: could not read the leaderboard: ${err.message}`);
+    }
+  }
+
+  // The leaderboard for a new fan (read once if we don't have it yet).
+  async currentLeaderboardJson() {
+    if (!this.leaderboard) {
+      const version = await predictionStore.loadLeaderboardVersion(this.db, this.matchId);
+      const top = await predictionStore.loadLeaderboard(this.db, this.matchId, 20);
+      this.leaderboard = { version, top, json: JSON.stringify({ type: 'leaderboard', matchId: this.matchId, top }) };
+    }
+    return this.leaderboard.json;
   }
 
   json(ball) {
@@ -207,6 +257,14 @@ export class MatchHub {
 
       // Step 5: live. No await since the loop above found `held` empty.
       fan.state = 'live';
+
+      // Then the current leaderboard (an await is fine here: the fan is live already).
+      try {
+        const leaderboardJson = await this.currentLeaderboardJson();
+        if (socket.readyState === WebSocket.OPEN) socket.send(leaderboardJson);
+      } catch (err) {
+        this.log.error(`Hub: no leaderboard for a new fan: ${err.message}`); // the balls still flow
+      }
     } catch (err) {
       this.log.error(`Hub: could not start a fan: ${err.message}`);
       socket.close(1011, 'Server error, please reconnect');

@@ -3,12 +3,13 @@
 
 import http from 'node:http';
 import { config } from './config.js';
-import { pool } from './db/pool.js';
+import { pool, simulatorPool } from './db/pool.js';
 import { runMigrations } from './db/migrate.js';
 import { createApp } from './app.js';
 import { Simulator } from './simulator/simulator.js';
 import { MatchHub } from './realtime/hub.js';
 import { attachWebSocket } from './realtime/wsServer.js';
+import { PredictionScorer } from './predictions/scorer.js';
 
 // Tokens signed with a short or missing secret are easy to fake, so refuse to start.
 if (config.jwtSecret.length < 32) {
@@ -23,7 +24,8 @@ try {
   process.exit(1);
 }
 
-const simulator = new Simulator({ db: pool, matchId: 'demo' });
+const simulator = new Simulator({ db: simulatorPool, matchId: 'demo' });
+new PredictionScorer({ db: pool, simulator }); // scores predictions while this server leads
 const hub = new MatchHub({ db: pool, matchId: 'demo', simulator });
 await hub.init();
 hub.start();
@@ -49,7 +51,7 @@ async function shutdown(signal) {
   await realtime.close(); // fans get code 1012 and reconnect to the new server
   hub.stop();
   server.close();
-  await pool.end();
+  await Promise.all([pool.end(), simulatorPool.end()]);
   process.exit(0);
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));

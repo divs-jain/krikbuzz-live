@@ -260,6 +260,47 @@ Browser (`client/src/useMatchFeed.js`): reconnects after a random wait up to 1, 
 the connection is lost (also checked when a hidden tab becomes visible again). The `online`
 event reconnects at once. The page shows **Live**, **Reconnecting…** or an error.
 
+### Predictions and leaderboard
+
+| Route | Answer |
+|---|---|
+| `POST /api/matches/:id/predictions` `{innings, over, bucket}` (login) | 201 `{prediction}`; 400 bad input, 401 not logged in, 404 unknown match, 409 over started / will not be bowled / already predicted, 503 try again |
+| `GET /api/matches/:id/predictions/mine` (login) | my last 10 predictions with status, runs and points, plus `me: {rank, points, exactHits}` |
+| `GET /api/matches/:id/leaderboard` | top 20 `{rank, name, points, exactHits, predictions}`, plus `me` when logged in |
+
+- **Which over:** the server picks the loop (`run_no`) from the last bowled ball, never from the
+  client. Any over of the current loop that hasn't started is accepted; during the last over of
+  innings 2 (or once innings 2 ended) also innings 1 over 1 of the next loop. Only bowled balls
+  are used, so nothing about the planned balls leaks. The web page offers only the over after
+  the over of the last ball.
+- **Locking (the race):** an over locks when its first ball (wide and no-ball included) is saved.
+  The ball is saved in one statement that also updates the lease row. A prediction runs in a
+  transaction that first locks that row with `FOR SHARE`, then reads the last ball in a new
+  statement, then inserts. So the database orders the two: a prediction that arrives during the
+  ball save waits and then sees the ball (409); a ball that arrives during a prediction waits a
+  few ms for it to commit. `lock_timeout` and `idle_in_transaction_session_timeout` (1 s each)
+  stop a stuck request from holding the lock longer; the user then gets 503.
+- **One per over:** `UNIQUE (user_id, match_id, run_no, innings, over_no)`; no changes later.
+- **Scoring:** only the simulator leader scores, in its own queue (it never delays a ball). After
+  each ball that ends an over, and when a server takes the lead, it scores every over that still
+  has open predictions: finished overs get `over_runs` (all runs, extras included) and points,
+  overs that will never be bowled become `void` (0 points). One statement updates the prediction
+  and the leaderboard totals together, and only rows still `open` change, so each prediction is
+  scored exactly once even after a restart or with two servers.
+- **Leaderboard:** total points across all loops. Ties: more exact hits (10-pointers) first; fans
+  equal on both share a rank (`=3`). About 1 s after an over ends, each hub checks a tiny version
+  (the last scoring time) and, only if it changed and the top 20 differ, sends
+  `{type: "leaderboard", top}` over the WebSocket. New fans get it after `hello`.
+- **Privacy:** no route or message shows other fans' buckets, emails or ids.
+- **Connections:** the simulator has its own 1-connection pool and the API 4, so a burst of
+  predictions can't make a ball wait for a connection (Supabase free plan: pool size 15).
+
+Deleting test users (their predictions and totals go with them, `ON DELETE CASCADE`):
+
+```sql
+DELETE FROM users WHERE email LIKE 'live-test-%@example.com';
+```
+
 ### Scoring rules
 
 | Event | Runs | Legal ball | Ball faced | Against bowler | Strike |
@@ -285,13 +326,16 @@ Supabase egress (database → server), one fan tab open nonstop for 30 days:
 | Loading all stored balls when taking the lead (about 290 KB, say 10 a day) | | about 90 MB |
 | Scoreboard, `/balls` and WebSocket replays | answered from the leader's memory | 0 |
 | A server without the lease (only during a handover, or with 2 servers) | empty replies every 400 ms | small |
-| **Total** | | **about 0.3 GB** (limit 5 GB; our own budget 2.5 GB) |
+| Predictions: open-overs check and leaderboard version after each over (about 0.3 KB) | 5,400 overs a day | about 50 MB |
+| Predictions: placing, scoring, `mine` and top-20 reads (about 1.5 KB each) | 10 fans predicting 2 h a day | about 0.2 GB |
+| **Total** | | **about 0.55 GB** (limit 5 GB; our own budget 2.5 GB) |
 
 Render bandwidth (server → fans): the WebSocket sends only new balls, about 480 bytes each, so
 one tab open nonstop for 30 days is about 0.5 GB a month (34,560 balls a day). Opening the page
 costs one scoreboard (about 3 KB gzipped). Five fans watching all month would use the 5 GB, but
 a fan watches for minutes, not a month. If needed, WebSocket compression (`perMessageDeflate`)
-would cut this, at some CPU cost.
+would cut this, at some CPU cost. A leaderboard message (about 1.3 KB) is sent only after an over that
+changed the top 20: at most about 0.2 GB a month per nonstop tab if someone scores every over.
 
 ### Live test results
 
@@ -324,6 +368,9 @@ because it would delay the held balls of replaying fans even more. Instead we se
 - Format: 5 overs per innings, 2 innings per loop, a ball about every 2.5 s with no pauses.
 - Predictions: "3 points for the next one" is read as **either neighbouring bucket**
   (`0-5` ↔ `6-10` ↔ `11+`). Predicting `0-5` when the over made `11+` scores 0.
+- Predictions: runs of an over include all extras. An over cut short by the end of the innings
+  is scored with the runs made; an over that is never bowled is void (0 points).
+- Leaderboard ties: points, then exact hits; fans equal on both share a rank.
 - Signup returns 201 (a new user was created); login returns 200.
 - Cricket: no run-outs, leg-byes, wides that run to the boundary, or super overs. No wicket can
   fall on a free hit, and a free hit carries over a wide or no-ball. 5 bowlers bowl one over each.

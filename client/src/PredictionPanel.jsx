@@ -1,0 +1,135 @@
+// Predict the runs of the next over: three big buttons, then the locked state and the result.
+import { useCallback, useEffect, useState } from 'react';
+import { api } from './api.js';
+import { BUCKETS, nextPredictableOver, endsOver, overStatus } from '../../shared/predictions.js';
+
+const LABELS = { '0-5': '0–5', '6-10': '6–10', '11+': '11+' };
+const RETRIES = 3; // after an over ends, ask again this many times if it is not scored yet
+
+function samePosition(a, b) {
+  return a.runNo === b.runNo && a.innings === b.innings && a.over === b.over;
+}
+
+export default function PredictionPanel({ matchId, view, user, onLogin, onStanding }) {
+  const [mine, setMine] = useState([]); // my latest predictions, newest over first
+  const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
+
+  const overs = view.match.oversPerInnings;
+  const lastBall = view.loopBalls.at(-1) ?? null;
+  const target = nextPredictableOver(lastBall, overs);
+
+  const loadMine = useCallback(async () => {
+    const data = await api(`/api/matches/${matchId}/predictions/mine`);
+    setMine(data.predictions);
+    onStanding(data.me);
+    return data.predictions;
+  }, [matchId, onStanding]);
+
+  useEffect(() => {
+    if (user) loadMine().catch(() => {});
+    else setMine([]);
+  }, [user, loadMine]);
+
+  // When an over ends and one of my predictions is waiting for its result, ask for it 1 s later.
+  // If it still shows "open", try again a few times, then stop.
+  const lastSeq = lastBall?.seq;
+  useEffect(() => {
+    if (!user || !lastBall || !endsOver(lastBall, overs * 6)) return undefined;
+    const waiting = (list) =>
+      list.some((p) => p.status === 'open' && overStatus(view.loopBalls, p, overs) !== 'future');
+    if (!waiting(mine)) return undefined;
+    let tries = 0;
+    let timer = null;
+    const attempt = async () => {
+      tries += 1;
+      const list = await loadMine().catch(() => null);
+      if ((!list || waiting(list)) && tries <= RETRIES) timer = setTimeout(attempt, 1500);
+    };
+    timer = setTimeout(attempt, 1000);
+    return () => clearTimeout(timer);
+    // Run once per new ball (lastSeq), with the latest data.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastSeq, user]);
+
+  async function place(bucket) {
+    setSending(true);
+    setError('');
+    try {
+      const data = await api(`/api/matches/${matchId}/predictions`, {
+        method: 'POST',
+        body: { innings: target.innings, over: target.over, bucket },
+      });
+      setMine((list) => [data.prediction, ...list]);
+    } catch (err) {
+      setError(err.message);
+      if (err.status === 409) loadMine().catch(() => {});
+    } finally {
+      setSending(false);
+    }
+  }
+
+  if (!user) {
+    return (
+      <section className="panel" aria-labelledby="predict-title">
+        <h2 id="predict-title">Predict the next over</h2>
+        <p>Log in to predict how many runs the next over will make, and climb the leaderboard.</p>
+        <button type="button" className="primary" onClick={onLogin}>Log in to predict</button>
+      </section>
+    );
+  }
+
+  const myPick = mine.find((p) => samePosition(p, target));
+  // A prediction whose over is being bowled now: locked, waiting for its result.
+  const locked = mine.find(
+    (p) => p.status === 'open' && !samePosition(p, target) &&
+      view.loopBalls.some((b) => samePosition(b, p)) && overStatus(view.loopBalls, p, overs) === 'future'
+  );
+  const latestResult = mine.find((p) => p.status !== 'open');
+
+  return (
+    <section className="panel" aria-labelledby="predict-title">
+      <h2 id="predict-title">
+        Predict over {target.over} of innings {target.innings}
+      </h2>
+      <p className="hint">Runs in the whole over, extras included. 10 points if right, 3 if one bucket away.</p>
+      <div className="buckets" role="group" aria-label={`Runs in over ${target.over}`}>
+        {BUCKETS.map((bucket) => (
+          <button
+            key={bucket}
+            type="button"
+            className="bucket"
+            aria-pressed={myPick?.bucket === bucket}
+            disabled={Boolean(myPick) || sending}
+            onClick={() => place(bucket)}
+          >
+            {LABELS[bucket]}
+            <span className="bucket-unit">runs</span>
+          </button>
+        ))}
+      </div>
+
+      <div aria-live="polite">
+        {myPick && (
+          <p className="my-pick">
+            Your prediction: <strong>{LABELS[myPick.bucket]}</strong>. It locks when the over starts.
+          </p>
+        )}
+        {locked && (
+          <p className="locked">
+            <span aria-hidden="true">🔒 </span>Over {locked.over} is being bowled. Predictions closed. Your pick:{' '}
+            <strong>{LABELS[locked.bucket]}</strong>
+          </p>
+        )}
+        {latestResult && (
+          <p className={`result-line result-${latestResult.status}`}>
+            {latestResult.status === 'void'
+              ? `Over ${latestResult.over} of innings ${latestResult.innings} was not bowled (innings ended): void, 0 points.`
+              : `Over ${latestResult.over}: ${latestResult.overRuns} runs. You picked ${LABELS[latestResult.bucket]}: +${latestResult.points} points.`}
+          </p>
+        )}
+        {error && <p role="alert" className="error">{error}</p>}
+      </div>
+    </section>
+  );
+}

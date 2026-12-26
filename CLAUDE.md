@@ -136,6 +136,9 @@ with **no pauses** between overs, innings or loops, so there is always a ball wi
   the first ball of that over is bowled. After the last over of innings 1 the next over is
   innings 2 over 1; after innings 2 it is innings 1 over 1 of the next loop (`run_no` + 1).
 - Database constraint: `UNIQUE (user_id, match_id, run_no, innings, over_no)`.
+- Lock race: a prediction locks the lease row `FOR SHARE`, then reads the last ball in a new
+  statement; the ball save updates that row. Scoring runs only on the leader, off the bowl
+  queue, and changes only `open` rows (exactly once). Short overs are scored; unbowled overs void.
 - 10 points for the right bucket and 3 for a neighbouring bucket. The statement is unclear on
   "the next one", so record this assumption in the README.
 

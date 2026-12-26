@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, getToken, clearToken } from './api.js';
 import LoginPage from './LoginPage.jsx';
 import SignupPage from './SignupPage.jsx';
-import Scoreboard from './Scoreboard.jsx';
+import MatchPage from './MatchPage.jsx';
 
 export default function App() {
   // view: 'match' | 'login' | 'signup'
@@ -56,7 +56,7 @@ export default function App() {
       )}
       {view === 'match' && (
         <main className="page">
-          <Scoreboard />
+          <MatchPage user={user} onLogin={() => setView('login')} />
         </main>
       )}
     </>

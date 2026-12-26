@@ -1,5 +1,4 @@
-// Live scoreboard. The data comes from useMatchFeed (WebSocket), not from polling.
-import { useMatchFeed } from './useMatchFeed.js';
+// Live scoreboard. MatchPage gives it the data from useMatchFeed (WebSocket).
 
 const STATUS_TEXT = {
   connecting: 'Connecting…',
@@ -8,9 +7,7 @@ const STATUS_TEXT = {
   error: 'Offline',
 };
 
-export default function Scoreboard({ matchId = 'demo' }) {
-  const { view, status, error } = useMatchFeed(matchId);
-
+export default function Scoreboard({ view, status, error }) {
   if (!view) {
     return error ? <p role="alert" className="error">{error}</p> : <p role="status">Loading match…</p>;
   }
