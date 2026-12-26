@@ -304,6 +304,11 @@ the measured ones shown here.
 | 50 fans, 10 min, 10 reconnecting, one deploy in the middle | −37 ms | 47 ms | 272 ms | 0 / 0 / 0 | 2,518 ms |
 | since=0, 50 fans at once, 40 loops kept (about 1.2 MB each, 60 MB in all) | | | | 0 / 0 / 0 | 2,596 ms |
 | — 5 normal fans watching during that replay | −24 ms | 329 ms | 1,072 ms | 0 / 0 / 0 | |
+| since=0, 50 fans at once, 10 loops kept (582 balls, about 280 KB each, 14 MB in all) | −25 ms | 61 ms | 166 ms | 0 / 0 / 0 | 2,527 ms |
+| — 5 normal fans watching during that replay | −21 ms | 91 ms | 91 ms | 0 / 0 / 0 | |
+
+With 10 loops, replays took 527 ms (p50) and at most 3.6 s. A ball bowled during a fan's own
+replay waited at most 207 ms for it to finish.
 
 During the 40-loop replay one live ball reached one normal fan after about 1.2 s. The
 **likely cause was the network, not proven**: the server kept bowling on time (the timer
