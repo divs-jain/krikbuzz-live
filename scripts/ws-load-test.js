@@ -62,6 +62,8 @@ class Fan {
     this.connections = 0;
     this.drops = 0; // closes we did not ask for (deploy 1012, network)
     this.delays = []; // live balls: arrival time - bowledAt
+    this.replayMs = []; // per connection: from opening it until the replay was complete
+    this.heldDelays = []; // balls bowled during our own replay: held by design until it ends
     this.arrivals = new Map(); // seq -> time received live (not by replay)
     this.reconnects = reconnects; // this fan also disconnects on purpose now and then
     this.stopped = false;
@@ -75,6 +77,14 @@ class Fan {
     this.socket = socket;
     let helloLastSeq = Infinity;
     let closingOnPurpose = false;
+    const openedAt = Date.now();
+    let replayDoneAt = null;
+    const finishReplay = () => {
+      if (replayDoneAt === null) {
+        replayDoneAt = Date.now();
+        this.replayMs.push(replayDoneAt - openedAt);
+      }
+    };
 
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(event.data);
@@ -82,6 +92,7 @@ class Fan {
         helloLastSeq = message.lastSeq;
         if (message.gap) this.gaps += 1;
         this.attempt = 0;
+        if (message.lastSeq <= this.lastSeq) finishReplay(); // nothing to replay
         return;
       }
       if (message.type !== 'ball') return;
@@ -90,10 +101,16 @@ class Fan {
       else if (message.seq < this.lastSeq) this.outOfOrder += 1;
       this.received.add(message.seq);
       if (message.seq > this.lastSeq) this.lastSeq = message.seq;
+      if (message.seq >= helloLastSeq) finishReplay(); // the last missed ball has arrived
       if (message.seq > helloLastSeq) {
-        // A live ball (bowled after we connected), not one replayed to us.
-        this.delays.push(now - Date.parse(message.bowledAt));
-        this.arrivals.set(message.seq, now);
+        // A ball bowled after we connected, not one replayed to us.
+        const delay = now - Date.parse(message.bowledAt);
+        if (Date.parse(message.bowledAt) < replayDoneAt) {
+          this.heldDelays.push(delay); // bowled while our replay ran: it waited by design
+        } else {
+          this.delays.push(delay);
+          this.arrivals.set(message.seq, now);
+        }
       }
     });
 
@@ -157,7 +174,11 @@ let gaps = 0;
 let drops = 0;
 let connections = 0;
 const delays = [];
+const replays = [];
+const held = [];
 for (const fan of fans) {
+  replays.push(...fan.replayMs);
+  held.push(...fan.heldDelays);
   const fanMissing = expected.filter((seq) => !fan.received.has(seq)).length;
   missing += fanMissing;
   duplicates += fan.duplicates;
@@ -189,6 +210,13 @@ console.log(
   `over ${options.maxDelayMs} ms: ${late} of ${delays.length}`
 );
 console.log(`worst spread between fans for one live ball: ${worstSpread} ms`);
+replays.sort((a, b) => a - b);
+console.log(
+  `replay time (connect until the last missed ball): p50 ${percentile(replays, 50)} ms, ` +
+  `slowest ${replays.at(-1) ?? '-'} ms, ${replays.length} connections`
+);
+held.sort((a, b) => a - b);
+console.log(`balls held during a fan's own replay: ${held.length}, slowest ${held.at(-1) ?? '-'} ms (by design)`);
 
 const failed = missing > 0 || duplicates > 0 || outOfOrder > 0 || late > 0 || expected.length === 0;
 console.log(failed ? 'FAIL' : 'PASS');

@@ -191,7 +191,7 @@ export class MatchHub {
         lastSeq: newestSeq,
         oldestSeq,
         runNo: latest?.runNo ?? null,
-        // true when balls the fan asked for were already deleted (older than 40 loops)
+        // true when balls the fan asked for were already deleted (older than the 10 loops we keep)
         gap: since !== undefined && since > 0 && oldestSeq !== null && since < oldestSeq - 1,
       });
 

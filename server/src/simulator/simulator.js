@@ -42,7 +42,7 @@ export class Simulator {
     handoverPollMs = 200, // how often it tries while its handover request is waiting
     handoverFreshMs = 30_000, // a handover request older than this is ignored
     speedResetMs = 120_000, // a faster speed set by the admin lasts this long
-    keepRuns = 40, // loops of balls to keep
+    keepRuns = 10, // loops of balls to keep (about 590 balls, 25 minutes, 290 KB): small, so replays are fast
     log = console,
   }) {
     Object.assign(this, {

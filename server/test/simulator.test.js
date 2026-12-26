@@ -384,10 +384,10 @@ test('timer bowls about every msPerBall, and admin speed resets after its time',
   assert.equal(sim.msPerBall(), 20); // back to normal
 });
 
-test('the real default is 2,500 ms per ball and 40 loops kept', () => {
+test('the real default is 2,500 ms per ball and 10 loops kept', () => {
   const sim = makeSim();
   assert.equal(sim.msPerBall(), 2500);
-  assert.equal(sim.keepRuns, 40);
+  assert.equal(sim.keepRuns, 10);
   assert.equal(sim.leaseTimeoutMs, 10_000);
   assert.equal(sim.speedResetMs, 120_000);
 });
@@ -408,4 +408,17 @@ test('the leader loads every stored ball once when it takes the lead', async () 
   assert.deepEqual(second.getBallsSince(0).balls.map((b) => b.seq), stored.rows.map((r) => r.seq));
   assert.equal(second.getView().live.runNo, 3);
   assert.match(second.getView().previousResult, /won by|tied/);
+});
+
+test('by default, exactly the last 10 loops are kept, in the database and in memory', async () => {
+  const sim = makeSim(); // default keepRuns
+  await sim.tryAcquire();
+  let last;
+  do last = await sim.bowlNow(); while (last.runNo < 12);
+
+  const runs = await pool.query('SELECT DISTINCT run_no FROM balls ORDER BY run_no');
+  assert.deepEqual(runs.rows.map((r) => r.run_no), [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  const stored = await pool.query('SELECT seq FROM balls ORDER BY seq');
+  assert.deepEqual(sim.balls.map((b) => b.seq), stored.rows.map((r) => r.seq));
+  assert.equal(sim.balls[0].runNo, 3);
 });

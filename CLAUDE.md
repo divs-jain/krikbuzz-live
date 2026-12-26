@@ -55,8 +55,10 @@ The whole project must be built and hosted completely free.
   limit in config. Our code counts calls per feature in the database (survives restarts) and
   stops before the provider's limit. Moderation and "Ask the match" matter more than commentary.
 - If AI moderation is unavailable, use a blocked-word check.
-- Bandwidth (5 GB a month on Render and on Supabase): keep only balls from the last 40 match
-  loops (innings are only 5 overs, so 40 loops is about 1.8 hours) and delete older ones. Never reset `seq`. Never delete users or prediction points.
+- Bandwidth (5 GB a month on Render and on Supabase): keep only balls from the last 10 match
+  loops (innings are only 5 overs, so 10 loops is about 590 balls, 25 minutes, 290 KB) and
+  delete older ones. Small, so a replay is fast on the free server: with 40 loops (1.2 MB),
+  50 fans replaying at once delayed one live ball to other fans by 1.2 s (likely the network). Never reset `seq`. Never delete users or prediction points.
   The frontend loads the scorecard plus recent balls, then connects with `since=<lastSeq>`.
   It never uses `since=0`. Compress large HTTP responses. Explain this in the README.
 - The server can restart at any time, so the match continues from the last saved ball.
@@ -100,7 +102,7 @@ with **no pauses** between overs, innings or loops, so there is always a ball wi
   leader sees it in its next save's reply, hands the lease over and waits. The new server bowls
   on time (last `bowled_at` + 2.5 s). Requests older than 30 s are ignored. Render's start
   command is `node server/src/index.js` (not npm), so SIGTERM reaches Node.
-- The leader keeps all stored balls (40 loops) and upcoming planned balls in memory, and serves
+- The leader keeps all stored balls (10 loops) and upcoming planned balls in memory, and serves
   the scoreboard, `/balls` and WebSocket replays from them. It loads them once when it takes the
   lead (after an error, only newer balls) and drops old loops from memory when it deletes them.
   A server without the lease reads the database, with a 1-second scoreboard cache.

@@ -148,7 +148,9 @@ Render and Supabase each allow 5 GB of traffic a month. A match loop is only 10 
 pile up quickly (about 34,560 a day). To stop a `since=0` request from sending everything ever
 stored:
 
-- Only balls from the **last 40 match loops** are kept. Older ones are deleted.
+- Only balls from the **last 10 match loops** are kept (about 590 balls, 25 minutes of play,
+  290 KB as JSON). Older ones are deleted, from the database and from memory. Why so few: a
+  replay must be fast on a small server. See [Live test results](#live-test-results).
 - `seq` comes from a database sequence and **never resets**, even after deletion.
 - Users and prediction points are never deleted.
 - The web app loads the scoreboard (with this loop's balls), then connects with
@@ -200,7 +202,7 @@ stored:
   A server asks only once, so the lead can't bounce back and forth, and requests older than
   30 s are ignored. Backups: the leader also releases the lease on SIGTERM, and the 10-second
   takeover still works if both fail.
-- **Memory:** the leader keeps every stored ball (the last 40 loops, about 1.2 MB) and the
+- **Memory:** the leader keeps every stored ball (the last 10 loops, about 290 KB) and the
   upcoming plan in memory, and answers the scoreboard, `/balls` and WebSocket replays from it.
   It loads all balls once when it takes the lead; after an error it reads only the newer ones.
   Old loops are removed from memory when they are deleted from the database. A server without
@@ -231,14 +233,14 @@ There is no pause: the demo must always bowl at least every 3 seconds. Errors: 4
 
 `since` missing = new balls only. `since` ahead of the server = new balls only, and
 `hello.lastSeq` is lower than the fan's seq, so the browser reloads. `gap: true` = some balls
-the fan asked for were already deleted (older than 40 loops).
+the fan asked for were already deleted (older than the 10 loops we keep).
 
 How a connecting fan gets missed balls without repeats or holes (`server/src/realtime/hub.js`):
 
 1. The fan is added as "joining": from now on new balls are **held** for it, not sent.
 2. Its missed balls (`seq > since`) are read: from memory on the leader, else the database.
 3. `hello`, then the missed balls in groups of 50. After each group the hub waits until less
-   than 64 KB is waiting to be sent to that fan, so a `since=0` replay (about 1.2 MB) never
+   than 64 KB is waiting to be sent to that fan, so a `since=0` replay (about 290 KB) never
    piles up in memory. A fan whose waiting data does not go down for 30 s is closed.
 4. The held balls are sent, repeated until none are left.
 5. The fan becomes "live". Every send skips `seq <= lastSent`, which removes the overlap
@@ -280,16 +282,37 @@ Supabase egress (database → server), one fan tab open nonstop for 30 days:
 |---|---|---|
 | Saving a ball (one statement, reply about 170 bytes) | 34,560 balls a day | about 180 MB |
 | Planning an innings (about 1,080 a day) and deleting old loops (about 540 a day) | under 300 bytes each | about 7 MB |
-| Loading all stored balls when taking the lead (about 1.2 MB, say 10 a day) | | about 0.36 GB |
+| Loading all stored balls when taking the lead (about 290 KB, say 10 a day) | | about 90 MB |
 | Scoreboard, `/balls` and WebSocket replays | answered from the leader's memory | 0 |
 | A server without the lease (only during a handover, or with 2 servers) | empty replies every 400 ms | small |
-| **Total** | | **about 0.55 GB** (limit 5 GB; our own budget 2.5 GB) |
+| **Total** | | **about 0.3 GB** (limit 5 GB; our own budget 2.5 GB) |
 
 Render bandwidth (server → fans): the WebSocket sends only new balls, about 480 bytes each, so
 one tab open nonstop for 30 days is about 0.5 GB a month (34,560 balls a day). Opening the page
 costs one scoreboard (about 3 KB gzipped). Five fans watching all month would use the 5 GB, but
 a fan watches for minutes, not a month. If needed, WebSocket compression (`perMessageDeflate`)
 would cut this, at some CPU cost.
+
+### Live test results
+
+Run from one Mac against the live site, with `npm run loadtest`. Times are arrival minus
+`bowledAt`; the Mac's clock was about 96 ms slow, so real times are about 96 ms longer than
+the measured ones shown here.
+
+| Test (26 Dec 2026) | p50 | p99 | Slowest | Missing / repeated / out of order | Longest gap between balls |
+|---|---|---|---|---|---|
+| 50 fans, 10 min, 10 reconnecting, one deploy in the middle | −37 ms | 47 ms | 272 ms | 0 / 0 / 0 | 2,518 ms |
+| since=0, 50 fans at once, 40 loops kept (about 1.2 MB each, 60 MB in all) | | | | 0 / 0 / 0 | 2,596 ms |
+| — 5 normal fans watching during that replay | −24 ms | 329 ms | 1,072 ms | 0 / 0 / 0 | |
+
+During the 40-loop replay one live ball reached one normal fan after about 1.2 s. The
+**likely cause was the network, not proven**: the server kept bowling on time (the timer
+slipped at most 96 ms, so Node was not blocked), and the 5 watching fans got that ball up to
+1 s apart although the server sends a ball to all fans in the same loop. Filling the test Mac's
+own connection with another download did not reproduce it, so the full outgoing connection of
+the free Render server (or its proxy) is the most likely place. We did not add a replay limit,
+because it would delay the held balls of replaying fans even more. Instead we send less: only
+10 loops are kept, so a `since=0` replay is about 290 KB.
 
 ## Assumptions
 

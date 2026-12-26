@@ -13,7 +13,7 @@
 //   4. If the connection drops, reconnect with since=<lastSeq>, so only missed balls are sent.
 //      If we are more than one loop behind, reload the scoreboard instead of replaying.
 //
-// We never connect with since=0: that would replay up to 40 loops of balls (about 1.3 MB).
+// We never connect with since=0: that would replay all 10 stored loops (about 290 KB).
 
 import { useEffect, useState } from 'react';
 import { buildMatchView, loopResult } from '../../shared/matchView.js';
