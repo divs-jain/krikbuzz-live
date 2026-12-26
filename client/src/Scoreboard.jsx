@@ -4,10 +4,11 @@ const STATUS_TEXT = {
   connecting: 'Connecting…',
   live: 'Live',
   reconnecting: 'Reconnecting…',
+  offline: 'Offline',
   error: 'Offline',
 };
 
-export default function Scoreboard({ view, status, error, commentary = {} }) {
+export default function Scoreboard({ view, status, error, commentary = {}, offlineSavedAt = null }) {
   if (!view) {
     return error ? <p role="alert" className="error">{error}</p> : <p role="status" className="loading">Loading match…</p>;
   }
@@ -18,7 +19,10 @@ export default function Scoreboard({ view, status, error, commentary = {} }) {
     <section aria-labelledby="match-title">
       <h1 id="match-title">{match.teams[0]} v {match.teams[1]}</h1>
       {/* role="status": screen readers announce changes politely, without interrupting. */}
-      <p role="status" className={`feed-status feed-${status}`}>{STATUS_TEXT[status]}</p>
+      <p role="status" className={`feed-status feed-${status}`}>
+        {STATUS_TEXT[status]}
+        {offlineSavedAt && ` · last updated ${new Date(offlineSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+      </p>
       {error && <p role="alert" className="error">{error}</p>}
 
       {!live ? (

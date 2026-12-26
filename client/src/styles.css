@@ -257,7 +257,8 @@ h2 {
 .feed-live::before { content: '● '; color: #1f9d48; }
 .feed-connecting,
 .feed-reconnecting { background: #fff4d6; color: #7a5300; }
-.feed-error { background: #fde5e5; color: #9b1c1c; }
+.feed-error,
+.feed-offline { background: #fde5e5; color: #9b1c1c; }
 
 /* Predictions and leaderboard */
 .panel { margin-top: 1.5rem; }
@@ -357,3 +358,6 @@ a:focus-visible,
 }
 .summary h2 { margin-top: 0; }
 .summary ul { margin: 8px 0 0; padding-left: 20px; }
+
+.mic { background: #fff; color: #0b6e4f; border: 2px solid #0b6e4f; }
+.mic[aria-pressed='true'] { background: #0b6e4f; color: #fff; }

@@ -1,7 +1,8 @@
 // useMatchFeed: the live scoreboard of one match, kept up to date over a WebSocket.
 //
 //   const { view, status, error, leaderboard, commentary, summary, chat, connection } = useMatchFeed('demo');
-//   status: 'connecting' | 'live' | 'reconnecting' | 'error'
+//   status: 'connecting' | 'live' | 'reconnecting' | 'offline' | 'error'
+//   offlineSavedAt: when the scorecard shown offline was saved (by the service worker, sw.js)
 //   commentary: { seq: { text, source } } for recent balls; summary: the last innings summary;
 //   chat: new chat messages since the page loaded; connection: counts connections, so the chat
 //   panel can reload its messages after a reconnect (messages sent while away are not replayed).
@@ -34,6 +35,7 @@ export function useMatchFeed(matchId) {
   const [summary, setSummary] = useState(null);
   const [chat, setChat] = useState([]);
   const [connection, setConnection] = useState(0);
+  const [offlineSavedAt, setOfflineSavedAt] = useState(null);
 
   useEffect(() => {
     // Everything below lives as long as this page shows this match.
@@ -57,6 +59,14 @@ export function useMatchFeed(matchId) {
       previousResult = data.previousResult;
       lastSeq = data.lastSeq;
       if (stopped) return;
+      if (data.offlineSavedAt) {
+        // The service worker answered with its saved copy: we are offline. Show it, and
+        // load the real scoreboard again as soon as we can connect.
+        setView(data);
+        setOfflineSavedAt(data.offlineSavedAt);
+        throw new Error('offline');
+      }
+      setOfflineSavedAt(null);
       setView(data);
       setCommentary(Object.fromEntries((data.commentary ?? []).map((c) => [c.seq, c])));
     }
@@ -81,10 +91,14 @@ export function useMatchFeed(matchId) {
           await loadScoreboard();
           needsReload = false;
           setError('');
-        } catch {
+        } catch (err) {
           if (stopped) return;
-          setError("Can't reach the match. Retrying…");
-          retryLater();
+          if (err.message === 'offline') {
+            retryLater('offline');
+          } else {
+            setError("Can't reach the match. Retrying…");
+            retryLater();
+          }
           return;
         }
       }
@@ -151,9 +165,9 @@ export function useMatchFeed(matchId) {
 
     // Wait a random time up to 1 s, 2 s, 4 s ... 30 s, then try again. The random part
     // ("jitter") spreads out thousands of fans who all lost the same server at once.
-    function retryLater() {
+    function retryLater(newStatus = 'reconnecting') {
       if (stopped) return;
-      setStatus('reconnecting');
+      setStatus(newStatus);
       clearTimeout(retryTimer);
       const wait = Math.random() * Math.min(MAX_RETRY_MS, 1000 * 2 ** attempt);
       attempt += 1;
@@ -197,7 +211,7 @@ export function useMatchFeed(matchId) {
     };
   }, [matchId]);
 
-  return { view, status, error, leaderboard, commentary, summary, chat, connection };
+  return { view, status, error, leaderboard, commentary, summary, chat, connection, offlineSavedAt };
 }
 
 // Keep the commentary of the newest 60 balls only, so a page open all day stays small.

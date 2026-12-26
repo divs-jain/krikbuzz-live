@@ -10,13 +10,13 @@ import Leaderboard from './Leaderboard.jsx';
 import ChatPanel from './ChatPanel.jsx';
 
 export default function MatchPage({ matchId = 'demo', user, onLogin }) {
-  const { view, status, error, leaderboard, commentary, summary, chat, connection } = useMatchFeed(matchId);
+  const { view, status, error, leaderboard, commentary, summary, chat, connection, offlineSavedAt } = useMatchFeed(matchId);
   const [me, setMe] = useState(null); // my rank and points, from /predictions/mine
 
   return (
     <div className="layout">
       <div className="column">
-        <Scoreboard view={view} status={status} error={error} commentary={commentary} />
+        <Scoreboard view={view} status={status} error={error} commentary={commentary} offlineSavedAt={offlineSavedAt} />
         <SummaryCard summary={summary} />
       </div>
       <div className="column">
