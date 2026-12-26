@@ -1,8 +1,8 @@
 // "Ask the match": type, tap a suggestion or speak a question about the match so far.
 // The server works the answer out from the stored balls; the AI never invents numbers.
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api.js';
-import { MicIcon } from './icons.jsx';
+import { MicIcon, SendIcon, SparkIcon } from './icons.jsx';
 
 const MAX_LENGTH = 300;
 const SUGGESTIONS = [
@@ -23,11 +23,18 @@ const SpeechRecognition = typeof window !== 'undefined'
 
 export default function AskPanel({ matchId }) {
   const [question, setQuestion] = useState('');
-  const [history, setHistory] = useState([]); // newest first: { question, answer, refused }
+  const [history, setHistory] = useState([]); // oldest first: { id, question, answer, refused }
   const [error, setError] = useState(null); // { message, question }
   const [asking, setAsking] = useState(false);
   const [listening, setListening] = useState(false);
   const recognition = useRef(null);
+  const listRef = useRef(null);
+
+  // Keep the newest answer in view.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [history, asking]);
 
   async function send(text) {
     const q = text.trim();
@@ -36,7 +43,7 @@ export default function AskPanel({ matchId }) {
     setError(null);
     try {
       const data = await api(`/api/matches/${matchId}/ask`, { method: 'POST', body: { question: q } });
-      setHistory((h) => [{ question: q, answer: data.answer, refused: data.function === 'none' }, ...h].slice(0, 4));
+      setHistory((h) => [...h, { id: Date.now(), question: q, answer: data.answer, refused: data.function === 'none' }].slice(-10));
       setQuestion('');
     } catch (err) {
       setError({
@@ -72,53 +79,24 @@ export default function AskPanel({ matchId }) {
   }
 
   return (
-    <section className="section" aria-labelledby="ask-title">
-      <h2 id="ask-title">Ask the match</h2>
-      <p className="hint">Questions about the balls bowled so far. Answers come from the stored data.</p>
-      <form onSubmit={(e) => { e.preventDefault(); send(question); }}>
-        <label htmlFor="ask-text" className="visually-hidden">Your question</label>
-        <div className="row">
-          <input
-            id="ask-text"
-            className="input"
-            value={question}
-            maxLength={MAX_LENGTH}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Who is the top scorer?"
-            autoComplete="off"
-          />
-          {SpeechRecognition && (
-            <button type="button" className="mic" onClick={listen} aria-pressed={listening}
-              aria-label={listening ? 'Stop listening' : 'Ask by voice'}>
-              <MicIcon />
-            </button>
-          )}
-          <button type="submit" className="btn btn-primary" disabled={asking || !question.trim()}>
-            {asking ? 'Asking…' : 'Ask'}
-          </button>
-        </div>
-      </form>
-      <div className="suggestions" aria-label="Suggested questions">
-        {SUGGESTIONS.map((s) => (
-          <button key={s} type="button" className="suggestion" disabled={asking} onClick={() => send(s)}>{s}</button>
-        ))}
+    <section className="section ask-card" aria-labelledby="ask-title">
+      <div className="section-head">
+        <h2 id="ask-title">Ask the match</h2>
+        <span className="hint">Answers come from the stored balls</span>
       </div>
-      {listening && <p role="status">Listening… ask your question.</p>}
-      {error && (
-        <div className="alert" role="alert">
-          {error.message}
-          {error.question && <button type="button" className="btn btn-secondary" onClick={() => send(error.question)}>Try again</button>}
-        </div>
-      )}
-      {/* aria-live on the answers only: the newest answer is read out when it appears. */}
-      <div aria-live="polite">
+
+      {/* aria-live: the newest question and answer are read out when they appear. */}
+      <div className="ask-list scroller" ref={listRef} tabIndex={0} role="region" aria-label="Questions and answers" aria-live="polite">
         {history.length === 0 && !asking ? (
-          <p className="empty"><strong>Ask anything about this match</strong>Tap a suggestion to start.</p>
+          <div className="empty ask-empty">
+            <span className="empty-icon"><SparkIcon /></span>
+            <strong>Ask anything about this match</strong>
+            Scores, top scorers, best bowlers, extras. Tap a suggestion below to start.
+          </div>
         ) : (
           <ul className="qa">
-            {asking && <li aria-busy="true"><span className="skeleton w-60" /><span className="skeleton tall" /></li>}
-            {history.map((item, i) => (
-              <li key={history.length - i}>
+            {history.map((item) => (
+              <li key={item.id}>
                 <p className="qa-q">{item.question}</p>
                 <p className={`qa-a${item.refused ? ' refused' : ''}`}>
                   <span className="qa-label">{item.refused ? "Can't answer that" : 'Answer'}</span>
@@ -126,8 +104,50 @@ export default function AskPanel({ matchId }) {
                 </p>
               </li>
             ))}
+            {asking && (
+              <li aria-busy="true" aria-label="Working out the answer">
+                <p className="qa-a typing"><span /><span /><span /></p>
+              </li>
+            )}
           </ul>
         )}
+      </div>
+
+      <div className="ask-bottom">
+        {listening && <p role="status" className="hint">Listening… ask your question.</p>}
+        {error && (
+          <div className="alert" role="alert">
+            {error.message}
+            {error.question && <button type="button" className="btn btn-secondary btn-small" onClick={() => send(error.question)}>Try again</button>}
+          </div>
+        )}
+        <div className="suggestions scroller-x" role="group" aria-label="Suggested questions">
+          {SUGGESTIONS.map((q) => (
+            <button key={q} type="button" className="suggestion" disabled={asking} onClick={() => send(q)}>{q}</button>
+          ))}
+        </div>
+        <form onSubmit={(e) => { e.preventDefault(); send(question); }}>
+          <div className="pill-input">
+            <label htmlFor="ask-text" className="visually-hidden">Your question</label>
+            <input
+              id="ask-text"
+              value={question}
+              maxLength={MAX_LENGTH}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="Ask about this match"
+              autoComplete="off"
+            />
+            {SpeechRecognition && (
+              <button type="button" className="icon-btn mic" onClick={listen} aria-pressed={listening}
+                aria-label={listening ? 'Stop listening' : 'Ask by voice'}>
+                <MicIcon />
+              </button>
+            )}
+            <button type="submit" className="icon-btn send" disabled={asking || !question.trim()} aria-label="Ask">
+              <SendIcon />
+            </button>
+          </div>
+        </form>
       </div>
     </section>
   );

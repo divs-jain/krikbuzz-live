@@ -68,8 +68,11 @@ export default function MatchPage({ matchId = 'demo', user, onLogin }) {
       aria-current={sideTab === t.id || (className === 'nav-item' && tab === t.id) ? 'page' : undefined}
       onClick={() => pick(t.id)}
     >
-      {className === 'nav-item' && <t.Icon />}
-      <span>{t.label}</span>
+      {className === 'nav-item' ? (
+        <span className="nav-pill"><t.Icon /><span>{t.label}</span></span>
+      ) : (
+        <span>{t.label}</span>
+      )}
       {t.id === 'chat' && unread && <span className="unread-dot" aria-label="new messages" />}
     </button>
   );
@@ -95,9 +98,16 @@ export default function MatchPage({ matchId = 'demo', user, onLogin }) {
             {view ? (
               <PredictionPanel matchId={matchId} view={view} user={user} onLogin={onLogin} onStanding={setMe} />
             ) : (
-              <section className="section" aria-label="Loading predictions" aria-busy="true">
-                <span className="skeleton w-60" /><span className="skeleton tall" />
-              </section>
+              error ? (
+                <section className="section predict-card" aria-labelledby="predict-title">
+                  <div className="section-head"><h2 id="predict-title">Predict the next over</h2></div>
+                  <p className="hint">Predictions open as soon as the match loads.</p>
+                </section>
+              ) : (
+                <section className="section predict-card" aria-label="Loading predictions" aria-busy="true">
+                  <span className="skeleton w-60" /><span className="skeleton tall" />
+                </section>
+              )
             )}
             <Leaderboard matchId={matchId} live={leaderboard} me={user ? me : null} user={user} />
           </div>

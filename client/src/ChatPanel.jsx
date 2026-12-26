@@ -5,6 +5,8 @@
 // reading older messages, a "New messages" button appears instead.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api.js';
+import { initials } from './names.js';
+import { SendIcon, ChatsIcon } from './icons.jsx';
 
 const MAX_LENGTH = 300;
 const MINE_KEY = 'krikbuzz_my_chat_ids'; // ids of messages sent from this browser, to show them on the right
@@ -103,28 +105,43 @@ export default function ChatPanel({ matchId, user, onLogin, live, connection, vi
   const left = MAX_LENGTH - text.length;
 
   return (
-    <section className="section" aria-labelledby="chat-title">
-      <h2 id="chat-title">Fan chat</h2>
+    <section className="section chat-card" aria-labelledby="chat-title">
+      <div className="section-head">
+        <h2 id="chat-title">Fan chat</h2>
+        {status === 'ready' && messages.length > 0 && <span className="hint">{messages.length} recent</span>}
+      </div>
       {status === 'loading' ? (
-        <div aria-busy="true" aria-label="Loading chat">
-          {[0, 1, 2].map((i) => <span key={i} className={`skeleton ${i === 1 ? 'w-60' : 'w-80'}`} />)}
+        <div className="chat-box" aria-busy="true" aria-label="Loading chat">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="skeleton-row"><span className="skeleton circle" /><span className={`skeleton ${i === 1 ? 'w-40' : 'w-60'} tall`} /></div>
+          ))}
         </div>
       ) : status === 'error' ? (
-        <div className="alert" role="alert">
-          Couldn't load the chat.
-          <button type="button" className="btn btn-secondary" onClick={load}>Try again</button>
+        <div className="chat-box">
+          <div className="alert" role="alert">
+            Couldn't load the chat.
+            <button type="button" className="btn btn-secondary btn-small" onClick={load}>Try again</button>
+          </div>
         </div>
       ) : (
         <div className="chat-box">
           {/* No aria-live here: screen readers would read every message out. */}
-          <ol className="chat-list" ref={listRef} onScroll={onScroll} tabIndex={0} aria-label="Chat messages">
-            {messages.length === 0 && <li className="empty"><strong>No messages yet</strong>Be the first to say something.</li>}
+          <ol className="chat-list scroller" ref={listRef} onScroll={onScroll} tabIndex={0} aria-label="Chat messages, oldest first">
+            {messages.length === 0 && (
+              <li className="empty chat-empty">
+                <span className="empty-icon"><ChatsIcon /></span>
+                <strong>No messages yet</strong>Be the first to say something about the match.
+              </li>
+            )}
             {messages.map((m) => {
               const mine = mineIds.has(m.id);
               return (
-                <li key={m.id} className={`bubble${mine ? ' mine' : ''}`}>
-                  <span className="bubble-name">{mine ? 'You' : m.name}</span>
-                  {m.text}
+                <li key={m.id} className={`message${mine ? ' mine' : ''}`}>
+                  {!mine && <span className="avatar" aria-hidden="true">{initials(m.name)}</span>}
+                  <div className="bubble">
+                    <span className="bubble-name" title={m.name}>{mine ? 'You' : m.name}</span>
+                    {m.text}
+                  </div>
                 </li>
               );
             })}
@@ -135,11 +152,10 @@ export default function ChatPanel({ matchId, user, onLogin, live, connection, vi
 
       {user ? (
         <form onSubmit={send} className="chat-form">
-          <label htmlFor="chat-text" className="visually-hidden">Message</label>
-          <div className="row">
+          <div className="pill-input">
+            <label htmlFor="chat-text" className="visually-hidden">Message</label>
             <input
               id="chat-text"
-              className="input"
               value={text}
               maxLength={MAX_LENGTH}
               onChange={(e) => setText(e.target.value)}
@@ -147,15 +163,18 @@ export default function ChatPanel({ matchId, user, onLogin, live, connection, vi
               aria-describedby="chat-count"
               autoComplete="off"
             />
-            <button type="submit" className="btn btn-primary" disabled={sending || !text.trim()}>Send</button>
+            <button type="submit" className="icon-btn send" disabled={sending || !text.trim()} aria-label="Send message">
+              <SendIcon />
+            </button>
           </div>
           <p id="chat-count" className={`counter${left <= 30 ? ' near' : ''}`}>{left} characters left</p>
           {sendError && <p role="alert" className="alert">{sendError}</p>}
         </form>
       ) : (
-        <p>
-          <button type="button" className="btn-link" onClick={onLogin}>Log in</button> to join the chat.
-        </p>
+        <div className="chat-login">
+          <p>Log in to join the chat.</p>
+          <button type="button" className="btn btn-primary btn-small" onClick={onLogin}>Log in</button>
+        </div>
       )}
     </section>
   );

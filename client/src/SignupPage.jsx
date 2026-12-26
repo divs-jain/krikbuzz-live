@@ -31,7 +31,10 @@ export default function SignupPage({ onLoggedIn, onShowLogin }) {
   return (
     <main id="main" className="auth">
       <div className="auth-card">
-        <h1>Create account</h1>
+        <div className="auth-head">
+          <h1>Create account</h1>
+          <p className="hint">Join to predict overs and chat with other fans.</p>
+        </div>
         <form onSubmit={handleSubmit}>
           <div className="field">
             <label htmlFor="signup-name">Name</label>

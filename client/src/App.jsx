@@ -41,13 +41,13 @@ export default function App() {
         </button>
         {checkingLogin ? null : user ? (
           <span className="account">
-            <span className="account-name">{user.name}{user.role === 'admin' ? ' · admin' : ''}</span>
-            <button type="button" className="btn-link" onClick={handleLogout}>Log out</button>
+            <span className="account-name" title={user.name}>{user.name}{user.role === 'admin' ? ' · admin' : ''}</span>
+            <button type="button" className="btn btn-secondary btn-small" onClick={handleLogout}>Log out</button>
           </span>
         ) : view === 'match' ? (
-          <button type="button" className="btn-link" onClick={() => setView('login')}>Log in</button>
+          <button type="button" className="btn btn-primary btn-small" onClick={() => setView('login')}>Log in</button>
         ) : (
-          <button type="button" className="btn-link" onClick={() => setView('match')}>Back to match</button>
+          <button type="button" className="btn btn-secondary btn-small" onClick={() => setView('match')}>Back to match</button>
         )}
       </header>
 
@@ -58,7 +58,7 @@ export default function App() {
         <SignupPage onLoggedIn={handleLoggedIn} onShowLogin={() => setView('login')} />
       )}
       {view === 'match' && (
-        <main id="main">
+        <main id="main" className="main-match">
           <MatchPage user={user} onLogin={() => setView('login')} />
         </main>
       )}

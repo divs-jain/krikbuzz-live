@@ -32,7 +32,10 @@ export default function LoginPage({ onLoggedIn, onShowSignup }) {
   return (
     <main id="main" className="auth">
       <div className="auth-card">
-        <h1>Log in</h1>
+        <div className="auth-head">
+          <h1>Log in</h1>
+          <p className="hint">Welcome back. Log in to predict overs and chat.</p>
+        </div>
         <form onSubmit={handleSubmit}>
           <div className="field">
             <label htmlFor="login-email">Email</label>
