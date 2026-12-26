@@ -69,6 +69,10 @@ seq). At the end the script asks `GET /balls` for the true list and reports, per
 repeated and out-of-order balls, plus delivery times (p50, p99, max, how many over 1 s) and the
 spread between fans. It exits with an error if anything is wrong.
 
+On a Mac, run it with `caffeinate -i npm run loadtest ...`, which keeps the Mac awake. A
+sleeping Mac freezes the test fans and makes the server look broken: one of our runs stopped
+receiving balls at the exact second the Mac went to sleep.
+
 Run in development (two terminals):
 
 ```bash
@@ -452,6 +456,12 @@ the measured ones shown here.
 | — 5 normal fans watching during that replay | −24 ms | 329 ms | 1,072 ms | 0 / 0 / 0 | |
 | since=0, 50 fans at once, 10 loops kept (582 balls, about 280 KB each, 14 MB in all) | −25 ms | 61 ms | 166 ms | 0 / 0 / 0 | 2,527 ms |
 | — 5 normal fans watching during that replay | −21 ms | 91 ms | 91 ms | 0 / 0 / 0 | |
+| With AI commentary and chat: 50 fans, 4 min, 10 reconnecting (271 connections) | 26 ms | 122 ms | 139 ms | 0 / 0 / 0 | 2,535 ms |
+
+In the commentary run, every ball got its commentary message at most 4 ms after the ball
+(92 balls: 46 AI lines, 46 templates, because after half the day's budget only every third
+innings uses the AI). Ask answered in about 0.4 s. Chat: a clean message was saved in 0.7 s
+and pushed to fans; blocked words got 422 and the 6th message in 10 s got 429.
 
 With 10 loops, replays took 527 ms (p50) and at most 3.6 s. A ball bowled during a fan's own
 replay waited at most 207 ms for it to finish.
