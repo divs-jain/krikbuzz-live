@@ -2,7 +2,7 @@
 // numbers: commentary lines and summaries are checked against these facts.
 
 import { getTeam } from '../../../shared/cricket/teams.js';
-import { newInningsState, applyBall, formatOvers, runRate } from '../../../shared/cricket/scoring.js';
+import { newInningsState, applyBall, formatOvers, runRate, isInningsOver } from '../../../shared/cricket/scoring.js';
 
 export const ALL_PLAYERS = [
   ...getTeam('Mumbai Meteors').battingOrder,
@@ -89,6 +89,7 @@ export function ballFacts(balls, maxLegalBalls) {
       ballsLeft,
       requiredRate: needed > 0 && ballsLeft > 0 ? runRate(needed, ballsLeft).toFixed(2) : null,
       freeHit: ball.freeHit,
+      inningsOver: isInningsOver(s), // the innings ended on this ball: nothing comes "next"
     };
   });
 }
@@ -118,10 +119,11 @@ export function allowedNumbers(facts) {
 }
 
 // Player names mentioned in a text (full name, first name or surname, whole words).
+// Each player with the lowercase words to look for, worked out once (this runs for every line).
+const PLAYER_WORDS = ALL_PLAYERS.map((name) => [name, [name, ...name.split(' ')].map((part) => ` ${part.toLowerCase()} `)]);
 export function playersIn(text) {
   const lower = ` ${String(text).toLowerCase().replace(/[^a-z\s]/g, ' ')} `;
-  return ALL_PLAYERS.filter((name) =>
-    [name, ...name.split(' ')].some((part) => lower.includes(` ${part.toLowerCase()} `)));
+  return PLAYER_WORDS.filter(([, words]) => words.some((w) => lower.includes(w))).map(([name]) => name);
 }
 
 export { formatOvers, runRate };

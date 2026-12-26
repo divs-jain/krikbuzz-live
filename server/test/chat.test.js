@@ -92,12 +92,21 @@ test('blocked words: 422 without an AI call; Hindi and Hinglish abuse included',
   assert.equal(ai.calls.length, 0);
 });
 
+test('blocked words: letters typed with spaces, and abuse in Hindi script', () => {
+  const abusive = [
+    'f u c k you', 'F U C K   you', 'c h u t i y a', 'b i t c h', 'f.u.c.k off', 'f-u-c-k',
+    'चूतिया', 'तू चूतिया है', 'मादरचोद अंपायर', 'भोसड़ीके', 'तेरी माँ की', 'साला कुत्ता', 'गांडू', 'चू-तिया!',
+  ];
+  for (const text of abusive) assert.equal(hasBlockedWord(text), true, text);
+});
+
 test('normal cricket words and names are not blocked', () => {
   const fine = [
     'What a shot!', 'Clean bowled, middle stump', 'Out for a duck', 'Maiden over', 'Classic cover drive',
     'Googly from Kuldeep', 'Scunthorpe', 'Randiv bowls', 'Dickwella keeping', 'Passing the strike',
     'chakka maar diya', 'kya baat hai', 'chhod do yaar', 'maa ki dua', 'gend ko maaro', 'assist', 'Shitij hits a six',
-    'kamaal ka over', 'bc that was close',
+    'kamaal ka over', 'bc that was close', 'we are tardy today', 'swan kerala fans', 'a b c d', 'i a m here',
+    'क्या शॉट है', 'चौका मार दिया', 'माँ की दुआ', 'गेंद को मारो', 'कमाल का ओवर',
   ];
   for (const text of fine) assert.equal(hasBlockedWord(text), false, text);
 });

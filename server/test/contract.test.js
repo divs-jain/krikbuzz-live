@@ -140,3 +140,36 @@ test('POST /api/matches/:id/simulate is admin only', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.body.ball.type, 'ball');
 });
+
+test('a null character (\\u0000) in any text or in the match id gives 400, never 500', async () => {
+  const NUL = '\u0000';
+  const cases = [
+    ['POST', '/api/auth/signup', { body: { email: `nul${NUL}@example.com`, password: 'longenough1', name: 'Nul' } }],
+    ['POST', '/api/auth/signup', { body: { email: 'nul2@example.com', password: `long${NUL}enough1`, name: 'Nul' } }],
+    ['POST', '/api/auth/signup', { body: { email: 'nul3@example.com', password: 'longenough1', name: `N${NUL}ul` } }],
+    ['POST', '/api/auth/login', { body: { email: `fan${NUL}@example.com`, password: 'x' } }],
+    ['POST', '/api/matches/demo/chat', { token: fanToken, body: { text: `hi${NUL}` } }],
+    ['POST', '/api/matches/demo/ask', { body: { question: `score${NUL}?` } }],
+    ['POST', '/api/matches/demo/predictions', { token: fanToken, body: { innings: 1, over: 2, bucket: `0-5${NUL}` } }],
+    ['POST', '/api/matches/demo/simulate', { token: adminToken, body: { action: `bowl${NUL}` } }],
+    ['GET', '/api/matches/demo/balls?since=0%00', {}],
+  ];
+  for (const id of ['de%00mo', '%00']) {
+    for (const path of ['', '/balls?since=0', '/leaderboard', '/chat']) cases.push(['GET', `/api/matches/${id}${path}`, {}]);
+    cases.push(['POST', `/api/matches/${id}/chat`, { token: fanToken, body: { text: 'hi' } }]);
+    cases.push(['POST', `/api/matches/${id}/ask`, { body: { question: 'score?' } }]);
+    cases.push(['POST', `/api/matches/${id}/predictions`, { token: fanToken, body: { innings: 1, over: 2, bucket: '0-5' } }]);
+  }
+  for (const [method, path, options] of cases) {
+    const res = await call(method, path, options);
+    assert.equal(res.status, 400, `${method} ${path} ${JSON.stringify(options.body ?? {})}`);
+  }
+  // The WebSocket: an unknown match id, the connection is refused (no database call).
+  const ws = new WebSocket(`${server.wsUrl}?matchId=de%00mo`);
+  const outcome = await new Promise((resolve) => {
+    ws.on('unexpected-response', (req, res) => resolve(res.statusCode));
+    ws.on('close', (code) => resolve(code));
+    ws.on('error', () => {});
+  });
+  assert.notEqual(outcome, 1011, 'not a server error');
+});

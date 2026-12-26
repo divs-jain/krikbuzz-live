@@ -21,6 +21,10 @@ const { attachWebSocket } = await import('../src/realtime/wsServer.js');
 
 export { pool, simulatorPool };
 
+// Build the tables before any test runs, so every test file also works on a new, empty
+// database (a test may empty a table before it starts a server).
+await runMigrations();
+
 // Starts the app on a free port. Returns the base URL and a stop function.
 // options go to createApp (for example { simulators }). With options.hubs, the WebSocket
 // server is attached too (options.ws: its settings, for example { pingMs }).

@@ -20,8 +20,14 @@ const WORDS = [
 // Not "maa ki" or "behen ki" alone: "maa ki dua" (a mother's blessing) is harmless.
 const PHRASES = ['teri maa ki', 'teri ma ki', 'maa chod', 'maa ka bhosda'].map(normalise);
 
-// Long words are also checked with all spaces removed, to catch "c h u t i y a".
-const LONG_WORDS = WORDS.filter((w) => w.length >= 6 && !w.includes(' '));
+// Abuse in Hindi script (Devanagari), written already normalised (see normaliseHindi below).
+const HINDI_WORDS = [
+  'मादरचोद', 'मादरचोत', 'बहनचोद', 'बहेनचोद', 'भेनचोद', 'भैनचोद', 'भेंचोद', 'चूतिया', 'चुतिया', 'चूतिये', 'चुतिये',
+  'चूत', 'भोसडीके', 'भोसडी', 'भोसडा', 'गांडू', 'गाण्डू', 'गांड', 'गाण्ड', 'रंडी', 'रण्डी', 'हरामी', 'हरामजादा',
+  'हरामजादे', 'हरामखोर', 'लंड', 'लौडा', 'लवडा', 'लोडा', 'लौडे', 'झाटू', 'झांट', 'कुतिया', 'कमीना', 'कमीने', 'चोदू',
+  'कुत्ते', 'साले',
+].map(normaliseHindi);
+const HINDI_PHRASES = ['तेरी मां की', 'तेरी मा की', 'मां चोद', 'मां का भोसडा', 'साला कुत्ता'].map(normaliseHindi);
 
 // Lowercase, undo common letter swaps, drop other symbols, and reduce repeated letters:
 //   normalise('F*U*C*K!!') -> 'fuck'    normalise('Chuuutiyaaa') -> 'chutiya'
@@ -37,11 +43,36 @@ export function normalise(text) {
     .trim();
 }
 
+// Hindi script: the same letters can be typed in several ways, so we keep only one of each:
+// ड़ and ड (the dot below, called nukta, is removed), माँ and मां (ँ becomes ं).
+// Everything that is not a Devanagari letter becomes a space. 'चू-तिया!' -> 'चूतिया'
+export function normaliseHindi(text) {
+  return text
+    .normalize('NFD')
+    .replace(/[\u093C\u200C\u200D]/g, '') // nukta, and the invisible joiners
+    .replace(/\u0901/g, '\u0902') // ँ -> ं
+    .replace(/[-*._]/g, '')
+    .replace(/[^\u0900-\u0963\u0966-\u097F]+/g, ' ') // keep letters, drop । and ॥
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Letters typed one by one with spaces, like "f u c k you" or "c h u t i y a", are joined back
+// into one word: "fuck you". Only runs of 3 or more single letters are joined, so ordinary
+// words next to each other are never joined: "we are tardy" does not become "wearetardy".
+function joinSpacedLetters(clean) {
+  return clean.replace(/\b[a-z](?: [a-z]\b){2,}/g, (run) => run.replace(/ /g, ''));
+}
+
+const hasWord = (clean, words, phrases) => {
+  const padded = ` ${clean} `;
+  const set = new Set(clean.split(' '));
+  return words.some((w) => (w.includes(' ') ? padded.includes(` ${w} `) : set.has(w)))
+    || phrases.some((p) => padded.includes(` ${p} `));
+};
+
 export function hasBlockedWord(text) {
-  const clean = normalise(text);
-  const words = new Set(clean.split(' '));
-  if (WORDS.some((w) => (w.includes(' ') ? ` ${clean} `.includes(` ${w} `) : words.has(w)))) return true;
-  if (PHRASES.some((p) => ` ${clean} `.includes(` ${p} `))) return true;
-  const joined = clean.replace(/ /g, '');
-  return LONG_WORDS.some((w) => joined.includes(w));
+  const clean = joinSpacedLetters(normalise(text));
+  if (hasWord(clean, WORDS, PHRASES)) return true;
+  return hasWord(normaliseHindi(text), HINDI_WORDS, HINDI_PHRASES);
 }

@@ -74,16 +74,19 @@ export function wordingKey(line) {
 // Picks a template for a ball. history: the innings' balls up to and including this one (or
 // null if not known, then only templates that need no facts). recent: wording keys of the
 // last 10 lines shown, which the line must not repeat. Templates with facts come first.
-export function pickTemplate(ball, { history = null, recent = new Set(), maxLegalBalls = 30 } = {}) {
-  const facts = history ? ballFacts(history, maxLegalBalls) : null;
+// facts: ballFacts(history) if the caller already has them (saves replaying the innings).
+export function pickTemplate(ball, { history = null, facts: given = null, recent = new Set(), maxLegalBalls = 30 } = {}) {
+  const facts = history ? (given ?? ballFacts(history, maxLegalBalls)) : null;
   const f = facts?.at(-1) ?? null;
   const list = TEMPLATES[eventOf(ball)];
+  // Worked out once for this ball, not once per template.
+  const known = f ? { allowed: allowedNumbers(facts), appeared: appearedBy(history, history.length - 1) } : null;
   const usable = [];
   for (let k = 0; k < list.length; k++) {
     const template = list[((ball.seq ?? ball.ballIndex) + k) % list.length];
     const text = fillTemplate(template, ball, f);
     if (!text) continue;
-    const ok = f ? checkLine(text, history, facts, history.length - 1) : basicLineOk(text, ball);
+    const ok = f ? checkLine(text, history, facts, history.length - 1, known) : basicLineOk(text, ball);
     if (ok) usable.push({ text, rich: usesFacts(template) });
   }
   const fresh = usable.filter((c) => !recent.has(wordingKey(c.text)));
@@ -116,19 +119,31 @@ const EVENT_WORDS = [
 ];
 
 // Is this AI line about balls[i] allowed? Uses only facts of balls[0..i].
-export function checkLine(line, balls, facts, i) {
+// known: { allowed, appeared } already worked out for this ball (optional, saves time).
+export function checkLine(line, balls, facts, i, known = null) {
   if (typeof line !== 'string' || line.length === 0 || line.length > 160) return false;
-  const allowed = allowedNumbers(facts.slice(0, i + 1));
+  const allowed = known?.allowed ?? allowedNumbers(facts.slice(0, i + 1));
   if (numbersIn(line).some((n) => !allowed.has(String(Number(n))))) return false;
-  const appeared = appearedBy(balls, i);
+  const appeared = known?.appeared ?? appearedBy(balls, i);
   if (playersIn(line).some((name) => !appeared.has(name))) return false;
   if (mentionsMissingDetail(line)) return false;
   if (!EVENT_WORDS.every(([words, fits]) => !words.test(line) || fits(balls[i]))) return false;
   return LIVELY_WORDS.every(([words, fits]) => !words.test(line) || fits(balls[i], facts[i]));
 }
 
+// Words about what happens after this ball. False when the innings ended on it (all overs
+// bowled, all out, or the target reached, even by a wide or a no-ball).
+const NEXT_WORDS = /\b(next|again|to come|coming up|follows|one more ball)\b/i;
+// The same check from the ball alone, for a line without a fact sheet.
+function endsInnings(ball, maxLegalBalls = 30) {
+  const s = ball.score;
+  if (!s) return false;
+  return (ball.target !== null && s.runs >= ball.target) || s.wickets >= 10 || s.legalBalls >= maxLegalBalls;
+}
+
 // Lively words, allowed only when this ball's facts support them (b: the ball, f: its facts).
 const LIVELY_WORDS = [
+  [NEXT_WORDS, (b, f) => !f.inningsOver],
   [/\b(pressure|squeez\w*|tight|stranglehold)\b/i, (b, f) => f.dotStreak >= 3 || f.dotsBefore >= 3 || Number(f.requiredRate) >= 12],
   [/\b(big hit|huge|massive|monster|launch\w*)\b/i, (b) => b.runsBat === 6],
   [/\b(fifty|half-century|milestone|landmark|brings up)\b/i, (b, f) => f.milestone !== null],
@@ -141,6 +156,7 @@ const LIVELY_WORDS = [
 // For a line with no fact sheet: no banned or lively words, and the event words fit.
 function basicLineOk(line, ball) {
   if (mentionsMissingDetail(line)) return false;
+  if (NEXT_WORDS.test(line) && endsInnings(ball)) return false;
   if (!EVENT_WORDS.every(([words, fits]) => !words.test(line) || fits(ball))) return false;
   return LIVELY_WORDS.every(([words]) => !words.test(line));
 }
@@ -349,7 +365,8 @@ Rules for every line:
   dotsBefore of 3 or more, or requiredRate of 12 or more; "big hit", "huge" or "massive" needs
   a six; "fifty" or "milestone" needs a milestone; "in a row" needs dotStreak of 2 or more;
   "another boundary" needs overBoundaries of 2 or more; "partnership" needs partnershipRuns
-  of 10 or more; "target", "needed" or "chase" only in a chase.
+  of 10 or more; "target", "needed" or "chase" only in a chase; when inningsOver is true, no
+  "next", "again" or "to come" (nothing follows that ball). Don't say who faces the next ball.
 - Vary your sentences: never start two lines the same way or reuse the same wording.
 - Examples of the tone (copy the tone, not the words):
   "Dot after dot, and Joshi is keeping this quiet."
@@ -361,11 +378,12 @@ Then pick the 3 best highlights of the innings from "summaryFacts" by their numb
 Reply with JSON only: {"lines":[{"ball":<ball number>,"text":"..."}],"highlights":[n,n,n]}`;
 
 export class CommentaryService {
-  constructor({ db, ai, simulator, budget, hasFans = () => false, timeoutMs = 20_000, log = console }) {
-    Object.assign(this, { db, ai, simulator, budget, hasFans, timeoutMs, log });
+  constructor({ db, ai, simulator, budget, hasFans = () => false, timeoutMs = 20_000, oversPerInnings = 5, log = console }) {
+    Object.assign(this, { db, ai, simulator, budget, hasFans, timeoutMs, oversPerInnings, log });
     this.lines = new Map(); // "run/innings/ballIndex" -> checked AI line (private until bowled)
     this.summaries = new Map(); // "run/innings" -> the AI's 3 fact numbers, 0-based (private until the innings ends)
     this.decided = new Map(); // "run/innings/ballIndex" -> the line shown for a bowled ball (decided once)
+    this.inningsFacts = new Map(); // "run/innings" -> ballFacts of its bowled balls (worked out once, reused)
     this.recent = []; // wording keys of the last 10 lines shown, oldest first
     this.pending = Promise.resolve(); // background work, for tests to wait on
 
@@ -378,8 +396,12 @@ export class CommentaryService {
     simulator.on('lead', () => this.loadStored());
   }
 
+  // The simulator forgets the match when it loses the lead (after a handover), so remember the
+  // number of overs while we can, and keep using it.
   maxLegalBalls() {
-    return this.simulator.match.overs_per_innings * 6;
+    const overs = this.simulator.match?.overs_per_innings;
+    if (overs) this.oversPerInnings = overs;
+    return this.oversPerInnings * 6;
   }
 
   // The first fan connected: commentary for the innings being bowled (or about to start).
@@ -514,7 +536,8 @@ export class CommentaryService {
       line = { text: ai, source: 'ai' };
     } else {
       const history = this.historyFor(ball);
-      line = { text: pickTemplate(ball, { history, recent, maxLegalBalls: this.maxLegalBalls() }), source: 'template' };
+      const facts = history ? this.factsFor(history) : null;
+      line = { text: pickTemplate(ball, { history, facts, recent, maxLegalBalls: this.maxLegalBalls() }), source: 'template' };
     }
     this.decided.set(key, line);
     this.recent.push(wordingKey(line.text));
@@ -533,6 +556,24 @@ export class CommentaryService {
     return complete ? history : null;
   }
 
+  // The facts of history (an innings' balls up to one ball). Working out facts replays the
+  // innings from its first ball, so do it once per innings and reuse it: a replay of 580 balls
+  // then costs one replay per innings, not one per ball. Each ball's facts use only that ball
+  // and earlier ones, so the first n facts of the innings are the facts of its first n balls.
+  factsFor(history) {
+    const last = history.at(-1);
+    const key = `${last.runNo}/${last.innings}`;
+    let facts = this.inningsFacts.get(key);
+    if (!facts || facts.length < history.length) {
+      const stored = (this.simulator.balls ?? []).filter((b) => b.runNo === last.runNo && b.innings === last.innings);
+      // Normally the stored innings (it has every ball so far). Without it (after a handover the
+      // memory is empty), the balls we were given.
+      facts = ballFacts(stored.length >= history.length ? stored : history, this.maxLegalBalls());
+      this.inningsFacts.set(key, facts);
+    }
+    return facts.slice(0, history.length);
+  }
+
   // Only once the innings has ended. inningsBalls: its bowled balls.
   summaryFor(inningsBalls) {
     const last = inningsBalls.at(-1);
@@ -542,7 +583,7 @@ export class CommentaryService {
 
   // Remove memory of old loops (called when old loops are deleted).
   forgetBefore(runNo) {
-    for (const map of [this.lines, this.summaries, this.decided]) {
+    for (const map of [this.lines, this.summaries, this.decided, this.inningsFacts]) {
       for (const key of map.keys()) if (Number(key.split('/')[0]) < runNo) map.delete(key);
     }
   }

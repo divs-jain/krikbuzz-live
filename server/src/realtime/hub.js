@@ -149,8 +149,13 @@ export class MatchHub {
     if (ball.seq <= this.lastSent) return; // already broadcast
     this.lastSent = ball.seq;
     for (const fan of this.fans.values()) {
-      if (fan.state === 'joining') fan.held.push(ball);
-      else this.sendLive(fan, ball);
+      // One fan's error (a broken socket, for example) must never stop the ball for the others.
+      try {
+        if (fan.state === 'joining') fan.held.push(ball);
+        else this.sendLive(fan, ball);
+      } catch (err) {
+        this.log.error(`Hub: could not send a ball to a fan: ${err.message}`);
+      }
     }
     if (endsInnings(ball, this.oversPerInnings * 6)) this.sendSummary(ball);
     if (endsOver(ball, this.oversPerInnings * 6)) {
@@ -166,7 +171,14 @@ export class MatchHub {
   commentaryJson(ball) {
     let json = this.commentaryCache.get(ball); // saves a stringify per fan
     if (!json) {
-      const line = this.commentary ? this.commentary.lineFor(ball) : { text: templateLine(ball), source: 'template' };
+      let line = null;
+      try {
+        line = this.commentary ? this.commentary.lineFor(ball) : null;
+      } catch (err) {
+        // Commentary must never stop a ball: use a template instead.
+        this.log.error(`Hub: commentary failed for ball ${ball.seq}: ${err.message}`);
+      }
+      if (!line) line = { text: templateLine(ball), source: 'template' };
       json = JSON.stringify({ type: 'commentary', matchId: this.matchId, seq: ball.seq, ...line });
       this.commentaryCache.set(ball, json);
     }
@@ -340,8 +352,11 @@ export class MatchHub {
 
   // Sends balls in groups of replayGroupSize. After each group, waits until the data waiting
   // for this fan is below replayBufferLow. Returns false if the fan went away.
+  // Between groups we also let everything else run first (setImmediate), so a long replay is
+  // done in small parts and never makes a live ball wait.
   async sendPaced(fan, balls) {
     for (let i = 0; i < balls.length; i += this.replayGroupSize) {
+      if (i > 0) await new Promise((resolve) => setImmediate(resolve));
       if (!(await this.waitForRoom(fan))) return false;
       for (const ball of balls.slice(i, i + this.replayGroupSize)) {
         if (ball.seq <= fan.lastSent) continue;

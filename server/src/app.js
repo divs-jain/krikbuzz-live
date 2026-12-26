@@ -12,6 +12,27 @@ import { chatRouter } from './routes/chat.js';
 
 const clientDist = fileURLToPath(new URL('../../client/dist/', import.meta.url));
 
+// A null character (\u0000) can't be stored in Postgres text, so it would become a 500.
+// Any request with one in its address (like the match id), its query or its JSON body gets a
+// 400 here, before any route runs.
+function hasNullCharacter(value) {
+  if (typeof value === 'string') return value.includes('\u0000');
+  if (value && typeof value === 'object') return Object.entries(value).some(([k, v]) => k.includes('\u0000') || hasNullCharacter(v));
+  return false;
+}
+function rejectNullCharacters(req, res, next) {
+  let path;
+  try {
+    path = decodeURIComponent(req.originalUrl);
+  } catch {
+    return res.status(400).json({ error: 'Bad request' }); // a broken %-code in the address
+  }
+  if (path.includes('\u0000') || hasNullCharacter(req.body)) {
+    return res.status(400).json({ error: 'Text may not contain a null character' });
+  }
+  next();
+}
+
 // simulators: { matchId: Simulator }, given by index.js. Tests may leave it out.
 // viewCacheMs: how long a server without the simulator reuses a scoreboard (tests use 0).
 // predictionTestDelayMs: tests only.
@@ -25,6 +46,7 @@ export function createApp({
 
   app.use(compression({ threshold: 1024 })); // gzip responses bigger than 1 KB
   app.use(express.json());                    // turns JSON request bodies into req.body
+  app.use('/api', rejectNullCharacters);
 
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok' });
@@ -58,6 +80,9 @@ export function createApp({
     }
     if (err.status >= 400 && err.status < 500) {
       return res.status(err.status).json({ error: 'Bad request' }); // e.g. body too large
+    }
+    if (err.code === '22021' || err.code === '22P05') {
+      return res.status(400).json({ error: 'Bad request' }); // Postgres: a character it can't store
     }
     console.error(err);
     res.status(500).json({ error: 'Something went wrong' });

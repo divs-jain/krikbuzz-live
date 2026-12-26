@@ -18,7 +18,7 @@ import { generateInnings } from '../src/cricket/generate.js';
 import { toPlannedRow, toPublicBall } from '../src/matches/ballJson.js';
 import { readFileSync } from 'node:fs';
 import { ballFacts } from '../src/ai/facts.js';
-import { answerQuestion, loopData, runFunction, keywordPick, numbersOk, REFUSAL } from '../src/ai/ask.js';
+import { answerQuestion, loopData, runFunction, keywordPick, numbersOk, REFUSAL, NO_PLAYER, askedPlayer } from '../src/ai/ask.js';
 import { getTeam } from '../../shared/cricket/teams.js';
 
 let started = [];
@@ -395,6 +395,61 @@ function oneBall(event, extra = {}) {
   return ball;
 }
 
+test('templates make no claim that can be false (strike, next ball, running speed, who bowled a streak)', () => {
+  const templates = JSON.parse(readFileSync(new URL('../src/ai/templates.json', import.meta.url), 'utf8'));
+  const all = Object.values(templates).flat();
+  // Who faces the next ball depends on the end of the over and the innings: never claimed.
+  assert.deepEqual(all.filter((t) => /\b(on|off|keeps?|retains?|the) strike\b|\bfaces\b|waits for the next/i.test(t)), []);
+  // The data has no speed of running.
+  assert.deepEqual(all.filter((t) => /quick|good running|excellent running/i.test(t)), []);
+  // A dot streak can cross overs, so it may include another bowler's dots.
+  assert.deepEqual(all.filter((t) => t.includes('{streak}') && t.includes('{bowler}')), []);
+  // Runs off a no-ball can make the batters swap: don't say who gets the free hit.
+  assert.deepEqual(templates.no_ball.filter((t) => t.includes('{batter}') && /free hit/i.test(t)), []);
+
+  // The innings ends on a wide or no-ball that reaches the target: nothing comes "next".
+  for (const event of ['wide', 'no_ball']) {
+    const winning = oneBall(event, { innings: 2, target: 1 }); // its 1 extra run wins the chase
+    const facts = ballFacts([winning], 30);
+    assert.equal(facts[0].inningsOver, true);
+    for (const t of templates[event]) {
+      const text = fillTemplate(t, winning, facts[0]);
+      if (text && checkLine(text, [winning], facts, 0)) assert.doesNotMatch(text, /\b(next|again|to come|coming up|follows)\b/i, text);
+    }
+    for (let seq = 0; seq < 20; seq++) {
+      assert.doesNotMatch(templateLine({ ...winning, seq }), /\b(next|again|to come|coming up|follows)\b/i);
+    }
+    assert.equal(checkLine(`No-ball from ${winning.bowler}, free hit next`, [winning], facts, 0), false);
+  }
+  const notOver = oneBall('no_ball');
+  assert.equal(checkLine(`No-ball from ${notOver.bowler}, free hit next`, [notOver], ballFacts([notOver], 30), 0), true);
+
+  // In 200 generated innings, no usable line on a ball that ends the innings talks about "next".
+  for (const innings of generated(200, 9)) {
+    const facts = ballFacts(innings, 30);
+    innings.forEach((ball, i) => {
+      if (!facts[i].inningsOver) return;
+      for (const t of all) {
+        const text = fillTemplate(t, ball, facts[i]);
+        if (text && checkLine(text, innings, facts, i)) assert.doesNotMatch(text, /\b(next|again|to come|coming up|follows)\b/i, text);
+      }
+    });
+  }
+});
+
+test('the facts cache gives the same facts as working them out from scratch', () => {
+  const [first, second] = generated(2, 4);
+  for (const balls of [[...first, ...second], []]) { // [] = no balls in memory (after a handover)
+    const service = new CommentaryService({ db: null, ai: null, simulator: { balls, match: null, on() {} }, budget: null, log: quietLog });
+    for (const innings of [first, second]) {
+      for (let n = 1; n <= innings.length; n++) {
+        const history = innings.slice(0, n);
+        assert.deepEqual(service.factsFor(history), ballFacts(history, 30));
+      }
+    }
+  }
+});
+
 test('every template passes the same checks as an AI line', () => {
   const templates = JSON.parse(readFileSync(new URL('../src/ai/templates.json', import.meta.url), 'utf8'));
   for (const [event, list] of Object.entries(templates)) {
@@ -674,6 +729,58 @@ test('Ask: with the AI down, keywords pick the function', async () => {
   assert.deepEqual(keywordPick('what is the run rate in the first innings', data), { function: 'run_rate', args: { innings: 1 } });
   const none = await answerQuestion({ ai: null, question: 'tell me a joke', data });
   assert.equal(none.answer, REFUSAL);
+});
+
+test('Ask: an unknown player gets "no data on that player", with or without the AI', async () => {
+  const data = sampleData();
+  const picker = new FakeAi(() => ({ function: 'score', args: {} })); // a wrong pick must not matter
+  for (const question of [
+    'How many runs did Virat Kohli score?', "What are Sachin Tendulkar's figures?", 'stats for dhoni',
+    'how many runs has virat scored', 'Tell me about MS Dhoni',
+  ]) {
+    for (const ai of [picker, null, new FakeAi(down)]) {
+      const r = await answerQuestion({ ai, question, data });
+      assert.equal(r.answer, NO_PLAYER, `${question} (${ai ? 'AI' : 'no AI'})`);
+    }
+  }
+  assert.equal(picker.calls.length, 0, 'no AI call is spent on an unknown player');
+  // Real players, teams and ordinary questions are not taken for unknown players.
+  const [first] = getTeam('Mumbai Meteors').battingOrder;
+  for (const question of [`How is ${first} doing?`, `how is ${first.split(' ')[0].toLowerCase()} doing`, 'how is mumbai doing',
+    'Who is the top scorer?', 'how did the chase go', 'What is the run rate in the Second Innings?', 'Who Is Batting Now?']) {
+    assert.equal(askedPlayer(question, data), null, question);
+  }
+});
+
+test('Ask: who is batting and bowling now, wickets fallen, most fours or sixes', async () => {
+  const data = sampleData();
+  const order = getTeam('Mumbai Meteors').battingOrder;
+  const bowler = getTeam('Chennai Comets').battingOrder[10];
+  assert.equal(runFunction('at_crease', {}, data).answer,
+    `Batting: ${order[2]} (6 off 1 ball) and ${order[0]} (1 off 1 ball). ${bowler} is bowling.`);
+  assert.equal(runFunction('wickets', {}, data).answer, `1 wicket down in innings 1: ${order[1]} (bowled, ${bowler}).`);
+  assert.equal(runFunction('most_boundaries', { kind: 'sixes' }, data).answer, `Most sixes: ${order[2]} with 1 six.`);
+  assert.equal(runFunction('most_boundaries', { kind: 'fours' }, data).answer, 'No batter has hit any fours yet.');
+  for (const [name, args] of [['at_crease', {}], ['wickets', {}], ['most_boundaries', { kind: 'sixes' }]]) {
+    const r = runFunction(name, args, data);
+    assert.ok(numbersOk(r.answer, r.values), r.answer);
+  }
+  // Without the AI, keywords find them too.
+  const pick = (q) => keywordPick(q, data);
+  assert.equal(pick('who is batting now?').function, 'at_crease');
+  assert.equal(pick('who is bowling now').function, 'at_crease');
+  assert.equal(pick('how many wickets have fallen?').function, 'wickets');
+  assert.deepEqual(pick('who has hit the most sixes?'), { function: 'most_boundaries', args: { kind: 'sixes' } });
+  assert.deepEqual(pick('most fours in the first innings'), { function: 'most_boundaries', args: { innings: 1, kind: 'fours' } });
+  const r = await answerQuestion({ ai: null, question: 'Who is batting now?', data });
+  assert.match(r.answer, /^Batting: /);
+
+  // After the last ball of an over the next bowler is not known yet: say who bowled the last over.
+  const overDone = loopData(sampleInnings().concat([4, 5, 6].map((n, i) => ({
+    ...sampleInnings()[0], seq: 4 + i, ballIndex: 3 + i, ballInOver: n, striker: order[2], nonStriker: order[0],
+    runsBat: 0, score: { runs: 7, wickets: 1 },
+  }))), null, 5);
+  assert.match(runFunction('at_crease', {}, overDone).answer, new RegExp(`${bowler} bowled the last over\\.$`));
 });
 
 test('POST /ask: 400, 404, answers without login, 429 after 20 a minute', async () => {

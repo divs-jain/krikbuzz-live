@@ -7,6 +7,7 @@ import { startServer, resetMatchData, pool, quietLog, sleep } from './helpers.js
 import { Simulator } from '../src/simulator/simulator.js';
 import { MatchHub } from '../src/realtime/hub.js';
 import { makeRandom } from '../src/cricket/random.js';
+import { CommentaryService } from '../src/ai/commentary.js';
 
 // Everything a test starts, so afterEach can stop it.
 let started = [];
@@ -241,6 +242,9 @@ test('handover: fans on the old and the new leader get every ball once, within 1
   assert.equal(b.isLeader, true);
   assert.equal(a.isLeader, false);
   await b.stop();
+  // a takes the lead back when b lets go and would bowl again: stop it too, so no ball is
+  // saved just before we compare (a fan can't have a ball bowled 3 ms ago).
+  await a.stop();
   await sleep(600);
 
   const stored = await storedSeqs();
@@ -251,6 +255,82 @@ test('handover: fans on the old and the new leader get every ball once, within 1
     const slowest = Math.max(...live.map((x) => x.receivedAt - Date.parse(x.bowledAt)));
     assert.ok(slowest < 1000, `slowest delivery ${slowest} ms`);
   }
+});
+
+test('handover with real commentary: 5 fans on the old server keep getting every ball, new fans can join', async () => {
+  const fast = { msPerBall: 200, handoverPollMs: 10 };
+  const a = makeSim(fast);
+  const b = makeSim(fast);
+  // The real CommentaryService (no AI: templates). After the handover the old server's
+  // simulator forgets the match, and commentary must still work there.
+  const commentary = new CommentaryService({ db: pool, ai: null, simulator: a, budget: null, log: quietLog });
+  const serverA = await startMatchServer({ sim: a, hub: { pollMs: 200, commentary } });
+  a.start();
+  await sleep(500);
+  const fans = Array.from({ length: 5 }, () => connectFan(serverA.wsUrl, 'matchId=demo&since=0'));
+
+  const serverB = await startMatchServer({ sim: b, hub: { pollMs: 200 } });
+  b.start(); // asks a to hand over
+  await waitFor(() => b.isLeader && !a.isLeader, 3000, 'handover');
+  const handoverSeq = (await storedSeqs()).at(-1);
+  await sleep(1500); // b bowls several balls; a's fans get them from the database
+  const late = connectFan(serverA.wsUrl, 'matchId=demo&since=0'); // a new fan on the old server
+  await sleep(800);
+  await b.stop();
+  await a.stop(); // a would take the lead back and bowl again
+  await sleep(600);
+
+  const stored = await storedSeqs();
+  assert.ok(stored.filter((seq) => seq > handoverSeq).length >= 4, 'b bowled after the handover');
+  for (const fan of [...fans, late]) {
+    assert.equal(fan.closed, null, 'fan still connected');
+    assertInOrder(fan.balls);
+    assert.deepEqual(fan.balls.map((x) => x.seq), stored);
+    const lines = new Set(fan.messages.filter((m) => m.type === 'commentary').map((m) => m.seq));
+    for (const seq of stored) assert.ok(lines.has(seq), `commentary for ball ${seq}`);
+  }
+});
+
+test('an error in commentary or for one fan never stops balls for the others', async () => {
+  const sim = makeSim();
+  await sim.tryAcquire();
+  const broken = { hasFans: null, onFirstFan() {}, lineFor() { throw new Error('commentary broke'); }, summaryFor() { throw new Error('x'); } };
+  const { wsUrl, hub } = await startMatchServer({ sim, hub: { commentary: broken } });
+  const good = connectFan(wsUrl, 'matchId=demo');
+  const other = connectFan(wsUrl, 'matchId=demo');
+  await waitFor(() => good.messages.length >= 1 && other.messages.length >= 1);
+  // One fan whose socket throws on send.
+  const badSocket = { readyState: WebSocket.OPEN, bufferedAmount: 0, send() { throw new Error('send failed'); }, terminate() {} };
+  hub.fans.set(badSocket, { socket: badSocket, state: 'live', held: [], lastSent: 0 });
+  const balls = await bowl(sim, 3);
+  await waitFor(() => good.balls.length === 3 && other.balls.length === 3, 2000, 'balls for the good fans');
+  for (const fan of [good, other]) {
+    assert.deepEqual(fan.balls.map((x) => x.seq), balls.map((x) => x.seq));
+    assert.equal(fan.messages.filter((m) => m.type === 'commentary' && m.source === 'template').length, 3);
+  }
+});
+
+test('the first replay after a restart (about 580 balls with commentary) never blocks the server for long', async () => {
+  const sim = makeSim({ keepRuns: 1000 });
+  await sim.tryAcquire();
+  await bowl(sim, 590);
+  // A fresh CommentaryService, like after a restart: no line is decided yet.
+  const commentary = new CommentaryService({ db: pool, ai: null, simulator: sim, budget: null, log: quietLog });
+  const { wsUrl } = await startMatchServer({ sim, hub: { commentary } });
+
+  // Measure the longest time the event loop was busy (a timer that should fire every 2 ms).
+  let longest = 0;
+  let last = performance.now();
+  const timer = setInterval(() => {
+    const now = performance.now();
+    longest = Math.max(longest, now - last);
+    last = now;
+  }, 2);
+  const fan = connectFan(wsUrl, 'matchId=demo&since=0');
+  await waitFor(() => fan.balls.length === 590, 10_000, 'the whole replay');
+  clearInterval(timer);
+  assert.equal(fan.messages.filter((m) => m.type === 'commentary').length, 590);
+  assert.ok(longest < 60, `the server was busy for ${Math.round(longest)} ms in one go`);
 });
 
 test('ping/pong: a connection that stops answering is closed', async () => {
@@ -266,12 +346,17 @@ test('ping/pong: a connection that stops answering is closed', async () => {
 test('a fan that stops reading during a replay is closed; other fans stay on time', async () => {
   const sim = makeSim({ keepRuns: 1000, msPerBall: 100 });
   await sim.tryAcquire();
-  // More than the operating system's network buffers can hold (about 1 MB on this Mac),
-  // so the replay really gets stuck.
   await bowl(sim, 5000);
-  const { wsUrl, hub } = await startMatchServer({
+  const { wsUrl, hub, realtime } = await startMatchServer({
     sim,
     hub: { replayBufferLow: 16 * 1024, replayStallMs: 500 },
+  });
+  // The network buffers of the operating system are about 1 MB on a Mac but can grow to several
+  // MB on Linux, so a paused browser alone may not make the replay stuck. To be the same on every
+  // computer, the server side of the paused fan is also held with cork(): everything sent to it
+  // then stays in Node's send buffer (bufferedAmount), as when the network is full.
+  realtime.wss.on('connection', (socket, req) => {
+    if (req.url.includes('since=0')) socket._socket.cork();
   });
 
   const normal = connectFan(wsUrl, 'matchId=demo');

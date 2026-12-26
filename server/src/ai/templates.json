@@ -6,10 +6,10 @@
     "Nothing off that one, {bowler} to {batter}",
     "No run, the score stays at {score}",
     "{bowler} wins that one, no run for {batter}",
-    "Dot. {batter} waits for the next one",
-    "{streak} dots in a row from {bowler}, the pressure is building",
+    "Dot. No run for {batter} there",
+    "{streak} dots in a row now, the pressure is building",
     "Another dot, that's {streak} in a row",
-    "{bowler} keeps it tight, {streak} dots on the trot",
+    "It stays tight, {streak} dots on the trot",
     "{batter} still on {batterRuns} off {batterBalls}, another dot",
     "No run, and {needed} still needed from {ballsLeft} balls",
     "Dot ball, the required rate climbs to {rate}",
@@ -18,11 +18,11 @@
   "single": [
     "{batter} takes a single off {bowler}",
     "One run for {batter}, the score moves to {score}",
-    "Single taken, {batter} rotates the strike",
+    "Single taken by {batter}, the batters cross",
     "{bowler} to {batter}, one run",
     "{batter} picks up a single, {score}",
-    "Quick single for {batter} off {bowler}",
-    "{batter} gets off strike with one",
+    "Single to {batter}, {bowler} concedes one",
+    "One more for {batter} off {bowler}",
     "{batter} moves to {batterRuns} off {batterBalls} with a single",
     "A single eases the pressure after {dotsBefore} dots",
     "The partnership grows to {partnership} with a single",
@@ -33,7 +33,7 @@
   "two": [
     "{batter} runs two off {bowler}",
     "Two runs for {batter}, score {score}",
-    "Good running, {batter} comes back for the second",
+    "{batter} comes back for the second run",
     "{bowler} to {batter}, two runs",
     "{batter} adds a couple, {score}",
     "They run two, {batter} keeps the board moving",
@@ -46,7 +46,7 @@
   "three": [
     "Three runs for {batter} off {bowler}",
     "{batter} runs three, score {score}",
-    "Excellent running, {batter} gets three",
+    "All run, three for {batter}",
     "{bowler} to {batter}, three runs",
     "The batters run three, {batter} on the move",
     "Three more to the total, {score}",
@@ -85,9 +85,9 @@
   "wide": [
     "Wide from {bowler}, an extra run",
     "{bowler} bowls a wide, {score}",
-    "Wide called, {bowler} has to bowl it again",
+    "Wide called on {bowler}, it doesn't count as a ball",
     "An extra to the total, wide from {bowler}",
-    "Wide. One more ball for {bowler} in this over",
+    "Wide. That one doesn't count in the over",
     "{bowler} gives away a wide",
     "Wide from {bowler}, {needed} needed off {ballsLeft} now",
     "A wide, and the partnership moves to {partnership}"
@@ -98,7 +98,7 @@
     "No-ball! An extra run and a free hit to come",
     "No-ball called on {bowler}, {score}",
     "{bowler} concedes a no-ball, free hit coming up",
-    "No-ball, and {batter} gets a free hit next",
+    "No-ball, {score}, and a free hit follows",
     "No-ball, free hit next, {needed} needed from {ballsLeft}"
   ],
   "bye": [
