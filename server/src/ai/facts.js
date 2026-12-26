@@ -32,14 +32,38 @@ export function replayInnings(balls, maxLegalBalls) {
   });
 }
 
+// Milestones a batter can reach in our short innings.
+const MILESTONES = [25, 50, 75, 100];
+
 // One fact sheet per ball: what the AI may say about it, and the numbers it may use.
+// Every fact uses only this ball and earlier balls of the innings.
 export function ballFacts(balls, maxLegalBalls) {
   const states = replayInnings(balls, maxLegalBalls);
+  let dotStreak = 0; // legal balls in a row with no run, up to this ball
+  let partnershipStart = { runs: 0, legalBalls: 0 }; // team score when the current pair came together
   return balls.map((ball, i) => {
     const s = states[i];
+    const before = i > 0 ? states[i - 1] : { runs: 0, legalBalls: 0, batters: {} };
     const batter = s.batters[ball.striker];
     const bowler = s.bowlers[ball.bowler];
     const needed = ball.target !== null ? Math.max(ball.target - s.runs, 0) : null;
+    const ballsLeft = ball.target !== null ? maxLegalBalls - s.legalBalls : null;
+
+    const legal = ball.extraType !== 'wide' && ball.extraType !== 'no_ball';
+    const dotsBefore = dotStreak;
+    dotStreak = legal && ball.runsBat + ball.extraRuns === 0 ? dotStreak + 1 : 0;
+
+    const thisOver = balls.slice(0, i + 1).filter((b) => b.over === ball.over);
+    const overBoundaries = thisOver.filter((b) => b.runsBat === 4 || b.runsBat === 6).length;
+
+    const runsBefore = before.batters[ball.striker]?.runs ?? 0;
+    const milestone = MILESTONES.find((m) => runsBefore < m && batter.runs >= m) ?? null;
+
+    // The partnership this ball belongs to (on a wicket ball: the one that just ended).
+    const partnershipRuns = s.runs - partnershipStart.runs;
+    const partnershipBalls = s.legalBalls - partnershipStart.legalBalls;
+    if (ball.isWicket) partnershipStart = { runs: s.runs, legalBalls: s.legalBalls };
+
     return {
       ball: i + 1,
       over: `${ball.over - 1}.${ball.ballInOver}`,
@@ -52,9 +76,18 @@ export function ballFacts(balls, maxLegalBalls) {
       overs: formatOvers(s.legalBalls),
       batterRuns: batter.runs,
       batterBalls: batter.balls,
+      milestone, // e.g. 25 when the batter passed 25 on this ball, else null
+      bowlerWickets: bowler.wickets,
       bowlerFigures: `${bowler.wickets}-${bowler.runs}`,
+      dotStreak,
+      dotsBefore, // the dot streak just before this ball
+      overBoundaries, // fours and sixes in this over so far
+      partnershipRuns,
+      partnershipBalls,
       target: ball.target,
       needed,
+      ballsLeft,
+      requiredRate: needed > 0 && ballsLeft > 0 ? runRate(needed, ballsLeft).toFixed(2) : null,
       freeHit: ball.freeHit,
     };
   });
@@ -75,7 +108,8 @@ export function allowedNumbers(facts) {
   const allowed = new Set();
   for (const f of facts) {
     for (const value of [f.ball, f.over, f.runs, f.score, f.overs, f.batterRuns, f.batterBalls,
-      f.bowlerFigures, f.target, f.needed]) {
+      f.bowlerFigures, f.target, f.needed, f.milestone, f.bowlerWickets, f.dotStreak, f.dotsBefore,
+      f.overBoundaries, f.partnershipRuns, f.partnershipBalls, f.ballsLeft, f.requiredRate]) {
       if (value === null || value === undefined) continue;
       for (const n of numbersIn(String(value))) allowed.add(String(Number(n)));
     }

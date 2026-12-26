@@ -2,10 +2,18 @@
   "dot": [
     "{bowler} to {batter}, no run",
     "Dot ball from {bowler}, {batter} can't score",
-    "No run for {batter}, {bowler} keeps it tight",
-    "{batter} is kept quiet by {bowler}, dot ball",
+    "{batter} is kept quiet by {bowler}",
     "Nothing off that one, {bowler} to {batter}",
-    "Another dot, {bowler} building pressure on {batter}"
+    "No run, the score stays at {score}",
+    "{bowler} wins that one, no run for {batter}",
+    "Dot. {batter} waits for the next one",
+    "{streak} dots in a row from {bowler}, the pressure is building",
+    "Another dot, that's {streak} in a row",
+    "{bowler} keeps it tight, {streak} dots on the trot",
+    "{batter} still on {batterRuns} off {batterBalls}, another dot",
+    "No run, and {needed} still needed from {ballsLeft} balls",
+    "Dot ball, the required rate climbs to {rate}",
+    "Pressure on {batter}: {needed} needed off {ballsLeft}"
   ],
   "single": [
     "{batter} takes a single off {bowler}",
@@ -13,7 +21,14 @@
     "Single taken, {batter} rotates the strike",
     "{bowler} to {batter}, one run",
     "{batter} picks up a single, {score}",
-    "Quick single for {batter} off {bowler}"
+    "Quick single for {batter} off {bowler}",
+    "{batter} gets off strike with one",
+    "{batter} moves to {batterRuns} off {batterBalls} with a single",
+    "A single eases the pressure after {dotsBefore} dots",
+    "The partnership grows to {partnership} with a single",
+    "One run, {needed} needed from {ballsLeft} balls",
+    "{batter} ticks along, {batterRuns} off {batterBalls} now",
+    "{batter} reaches {milestone} with a single"
   ],
   "two": [
     "{batter} runs two off {bowler}",
@@ -21,7 +36,12 @@
     "Good running, {batter} comes back for the second",
     "{bowler} to {batter}, two runs",
     "{batter} adds a couple, {score}",
-    "They run two, {batter} keeps the board moving"
+    "They run two, {batter} keeps the board moving",
+    "Two more for {batter}, now {batterRuns} off {batterBalls}",
+    "Two runs, the partnership is worth {partnership}",
+    "A couple, {needed} to get from {ballsLeft} balls",
+    "Two runs end a run of {dotsBefore} dots, the pressure eases",
+    "{batter} reaches {milestone} with two"
   ],
   "three": [
     "Three runs for {batter} off {bowler}",
@@ -29,7 +49,11 @@
     "Excellent running, {batter} gets three",
     "{bowler} to {batter}, three runs",
     "The batters run three, {batter} on the move",
-    "Three more to the total, {score}"
+    "Three more to the total, {score}",
+    "Three for {batter}, who has {batterRuns} off {batterBalls}",
+    "Three runs, {needed} needed off {ballsLeft} balls",
+    "Three runs and the partnership reaches {partnership}",
+    "{batter} reaches {milestone} by running three"
   ],
   "four": [
     "FOUR! {batter} hits {bowler} for four",
@@ -37,7 +61,13 @@
     "{batter} finds the boundary off {bowler}",
     "FOUR! {batter} takes four off {bowler}",
     "Boundary for {batter}, {score}",
-    "{bowler} goes for four, {batter} cashes in"
+    "{bowler} goes for four, {batter} cashes in",
+    "FOUR! {batter} moves to {batterRuns} off {batterBalls}",
+    "Another boundary! That's {overBoundaries} in this over",
+    "Four, and {needed} needed from {ballsLeft} now",
+    "The pressure is released after {dotsBefore} dots, four runs",
+    "{batter} reaches {milestone} with a four!",
+    "FOUR! The partnership is now {partnership}"
   ],
   "six": [
     "SIX! {batter} hits {bowler} for six",
@@ -45,7 +75,12 @@
     "Six runs for {batter}, score {score}",
     "SIX! {batter} goes big against {bowler}",
     "{bowler} is hit for six by {batter}",
-    "Huge hit for six from {batter}, {score}"
+    "Huge hit for six from {batter}, {score}",
+    "SIX! Big hit, {batter} now {batterRuns} off {batterBalls}",
+    "{overBoundaries} boundaries in this over now, that one went for six",
+    "Massive six! {needed} needed from {ballsLeft}",
+    "{batter} brings up {milestone} with a huge six!",
+    "SIX! The partnership jumps to {partnership}"
   ],
   "wide": [
     "Wide from {bowler}, an extra run",
@@ -53,7 +88,9 @@
     "Wide called, {bowler} has to bowl it again",
     "An extra to the total, wide from {bowler}",
     "Wide. One more ball for {bowler} in this over",
-    "{bowler} gives away a wide"
+    "{bowler} gives away a wide",
+    "Wide from {bowler}, {needed} needed off {ballsLeft} now",
+    "A wide, and the partnership moves to {partnership}"
   ],
   "no_ball": [
     "No-ball from {bowler}, free hit next",
@@ -61,7 +98,8 @@
     "No-ball! An extra run and a free hit to come",
     "No-ball called on {bowler}, {score}",
     "{bowler} concedes a no-ball, free hit coming up",
-    "No-ball, and {batter} gets a free hit next"
+    "No-ball, and {batter} gets a free hit next",
+    "No-ball, free hit next, {needed} needed from {ballsLeft}"
   ],
   "bye": [
     "Byes! No run off the bat, but they run",
@@ -69,7 +107,8 @@
     "No run off the bat for {batter}, byes taken",
     "Byes taken off {bowler}",
     "{bowler} to {batter}, byes",
-    "Extras: byes, score {score}"
+    "Extras: byes, score {score}",
+    "Byes, {needed} needed from {ballsLeft} balls"
   ],
   "wicket": [
     "OUT! {batter} goes, {kind}, {bowler} strikes",
@@ -77,6 +116,10 @@
     "{batter} has to walk, {kind}. Big moment for {bowler}",
     "Gone! {batter} is out {kind}, {bowler} has the wicket",
     "{bowler} breaks through! {batter} departs, {kind}",
-    "That's out! {batter} {kind}, score now {score}"
+    "That's out! {batter} {kind}, score now {score}",
+    "That's wicket number {bowlerWickets} for {bowler}, {batter} {kind}",
+    "{batter} goes for {batterRuns} off {batterBalls}, {kind}",
+    "OUT! The partnership ends at {partnership}, {batter} {kind}",
+    "Wicket! {needed} still needed from {ballsLeft} balls"
   ]
 }

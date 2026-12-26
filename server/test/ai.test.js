@@ -12,7 +12,10 @@ import { MODELS } from '../src/ai/models.js';
 import { makeRandom } from '../src/cricket/random.js';
 import {
   CommentaryService, checkLine, templateLine, buildSummary, summaryFacts, codePick, validPick, mentionsMissingDetail,
+  fillTemplate, pickTemplate, wordingKey,
 } from '../src/ai/commentary.js';
+import { generateInnings } from '../src/cricket/generate.js';
+import { toPlannedRow, toPublicBall } from '../src/matches/ballJson.js';
 import { readFileSync } from 'node:fs';
 import { ballFacts } from '../src/ai/facts.js';
 import { answerQuestion, loopData, runFunction, keywordPick, numbersOk, REFUSAL } from '../src/ai/ask.js';
@@ -34,11 +37,14 @@ function makeSim() {
 }
 
 // A fake commentator: a safe line for every ball it is given, plus a pick of 3 summary facts.
+// Its lines are worded 12 different ways, so none repeats within 10 lines.
+const MOODS = ['steady', 'calm', 'neat', 'brisk', 'lively', 'solid', 'crisp', 'bright', 'keen', 'swift', 'bold', 'busy'];
+const fakeLine = (f) => `${f.bowler} to ${f.batter}, ${f.score}, ${MOODS[f.ball % MOODS.length]}`;
 function goodCommentator({ text } = {}) {
   return (args) => {
     const facts = JSON.parse(args.user).balls;
     return {
-      lines: facts.map((f) => ({ ball: f.ball, text: text ?? `${f.bowler} to ${f.batter}, ${f.score}` })),
+      lines: facts.map((f) => ({ ball: f.ball, text: text ?? fakeLine(f) })),
       highlights: [1, 2, 3],
       summary: { text: 'Invented text that must never be shown' },
     };
@@ -93,6 +99,141 @@ test('templates are filled in, never leave a placeholder and are the same for th
     assert.doesNotMatch(line, /[{}]/);
     assert.equal(templateLine(ball), line);
   }
+});
+
+// Real innings from the simulator's generator, as public balls.
+function generated(count, seed = 1) {
+  const random = makeRandom(seed);
+  const out = [];
+  for (let n = 0; n < count; n++) {
+    const target = n % 2 === 1 ? out.at(-1).at(-1).score.runs + 1 : null;
+    const [bat, bowl] = n % 2 === 0 ? ['Mumbai Meteors', 'Chennai Comets'] : ['Chennai Comets', 'Mumbai Meteors'];
+    const { balls } = generateInnings({ battingTeam: getTeam(bat), bowlingTeam: getTeam(bowl), target, maxLegalBalls: 30, random });
+    out.push(balls.map((b, i) => toPublicBall({ ...toPlannedRow('demo', 1 + Math.floor(n / 2), 1 + (n % 2), b), seq: n * 100 + i + 1 })));
+  }
+  return out;
+}
+
+test('extra facts for each ball use only that ball and earlier ones', () => {
+  for (const innings of generated(20, 3)) {
+    const facts = ballFacts(innings, 30);
+    let streak = 0;
+    let sinceWicket = 0;
+    for (let i = 0; i < innings.length; i++) {
+      const b = innings[i];
+      const f = facts[i];
+      const legal = b.extraType !== 'wide' && b.extraType !== 'no_ball';
+      assert.equal(f.dotsBefore, streak);
+      streak = legal && b.runsBat + b.extraRuns === 0 ? streak + 1 : 0;
+      assert.equal(f.dotStreak, streak);
+      sinceWicket += b.runsBat + b.extraRuns;
+      assert.equal(f.partnershipRuns, sinceWicket);
+      if (b.isWicket) sinceWicket = 0;
+      const sameOver = innings.slice(0, i + 1).filter((x) => x.over === b.over);
+      assert.equal(f.overBoundaries, sameOver.filter((x) => x.runsBat === 4 || x.runsBat === 6).length);
+      if (f.milestone !== null) assert.ok(f.batterRuns >= f.milestone && f.batterRuns - b.runsBat < f.milestone);
+      if (b.target !== null) {
+        assert.equal(f.needed, Math.max(b.target - b.score.runs, 0));
+        assert.equal(f.ballsLeft, 30 - b.score.legalBalls);
+        if (f.requiredRate !== null) assert.equal(f.requiredRate, ((f.needed * 6) / f.ballsLeft).toFixed(2));
+      } else {
+        assert.equal(f.needed, null);
+      }
+      // The same facts come out when later balls are not known yet.
+      assert.deepEqual(ballFacts(innings.slice(0, i + 1), 30)[i], f);
+    }
+  }
+});
+
+test('lively words need facts that support them', () => {
+  const all = generated(20, 4);
+  const find = (test) => {
+    for (const innings of all) {
+      const facts = ballFacts(innings, 30);
+      const i = innings.findIndex((b, k) => test(b, facts[k]));
+      if (i >= 0) return { innings, facts, i };
+    }
+    throw new Error('no such ball');
+  };
+  const ok = ({ innings, facts, i }, line) => checkLine(line, innings, facts, i);
+
+  const threeDots = find((b, f) => f.dotStreak >= 3 && b.target === null);
+  const firstDot = find((b, f) => f.dotStreak === 1 && f.dotsBefore === 0 && b.target === null);
+  assert.equal(ok(threeDots, 'The pressure is building'), true);
+  assert.equal(ok(firstDot, 'The pressure is building'), false);
+  assert.equal(ok(threeDots, 'Three dots in a row'), true);
+  assert.equal(ok(firstDot, 'Another dot'), false);
+
+  const six = find((b) => b.runsBat === 6);
+  const four = find((b) => b.runsBat === 4);
+  assert.equal(ok(six, 'Big hit for six'), true);
+  assert.equal(ok(four, 'Big hit for four'), false);
+  assert.equal(ok(four, 'Massive four'), false);
+
+  const milestone = find((b, f) => f.milestone !== null);
+  const noMilestone = find((b, f) => f.milestone === null && b.runsBat === 1);
+  assert.equal(ok(milestone, 'A milestone for the batter'), true);
+  assert.equal(ok(noMilestone, 'A milestone for the batter'), false);
+
+  const notChase = find((b) => b.target === null);
+  assert.equal(ok(notChase, 'The target is in sight'), false);
+  const smallStand = find((b, f) => f.partnershipRuns < 10);
+  assert.equal(ok(smallStand, 'A good partnership'), false);
+  // The existing bans and number checks still apply.
+  assert.equal(ok(six, 'Big hit for six into the stands'), false);
+  assert.equal(ok(six, 'Big hit for six, 999 now'), false);
+});
+
+test('every template can be used somewhere, and then passes the same checks as an AI line', () => {
+  const templates = JSON.parse(readFileSync(new URL('../src/ai/templates.json', import.meta.url), 'utf8'));
+  const seen = new Set();
+  for (const innings of generated(60, 5)) {
+    const facts = ballFacts(innings, 30);
+    innings.forEach((ball, i) => {
+      for (const t of Object.values(templates).flat()) {
+        const text = fillTemplate(t, ball, facts[i]);
+        if (text && checkLine(text, innings, facts, i)) seen.add(t);
+      }
+    });
+  }
+  const never = Object.values(templates).flat().filter((t) => !seen.has(t));
+  assert.deepEqual(never, []);
+  // Without facts (a server without the lease) every event still has 5 or more usable templates.
+  for (const [event, list] of Object.entries(templates)) {
+    const ball = oneBall(event);
+    const basic = list.filter((t) => fillTemplate(t, ball, null));
+    assert.ok(basic.length >= 5, event);
+  }
+});
+
+test('no line repeats the wording of any of the last 10 lines', async () => {
+  // An AI that says the same thing every ball, and one that is down.
+  for (const ai of [new FakeAi(goodCommentator({ text: 'What a ball' })), new FakeAi(down)]) {
+    await resetMatchData();
+    const s = makeSim();
+    await s.tryAcquire();
+    const service = makeService(s, ai);
+    const shown = [];
+    for (let n = 0; n < 4; n++) {
+      for (const ball of await bowlInnings(s)) shown.push(service.lineFor(ball));
+      await service.pending;
+    }
+    const keys = shown.map((l) => wordingKey(l.text));
+    for (let i = 0; i < keys.length; i++) {
+      assert.ok(!keys.slice(Math.max(0, i - 10), i).includes(keys[i]), `repeat: ${shown[i].text}`);
+    }
+    if (ai.answer !== down) assert.ok(shown.filter((l) => l.source === 'ai').length >= 1);
+    // Templates use the facts: many lines mention more than the bare event.
+    const rich = shown.filter((l) => l.source === 'template' && /\d+ off \d+|\d+ in a row|on the trot|needed|partnership|dots/.test(l.text));
+    assert.ok(rich.length >= 20, `fact lines: ${rich.length} of ${shown.length}`);
+    await s.stop();
+  }
+});
+
+test('wording ignores names and numbers', () => {
+  assert.equal(wordingKey('SIX! Arjun Rao hits Siddharth Das for six, 8/0'), wordingKey('SIX! Kabir Shah hits Varun Sethi for six, 21/3'));
+  assert.notEqual(wordingKey('SIX! Arjun Rao hits Das for six'), wordingKey('Maximum! Arjun Rao takes six off Das'));
+  assert.equal(pickTemplate(oneBall('dot')), templateLine(oneBall('dot')));
 });
 
 test('lines may not mention anything missing from the ball data', () => {
@@ -180,6 +321,19 @@ test('summary: our code writes the sentence and the facts; the AI only picks 3 b
   assert.equal(code.text, ai.text);
 });
 
+test('highlights are shown in match order', () => {
+  for (const innings of generated(20, 6)) {
+    const facts = summaryFacts(innings, 30);
+    for (const pick of [[1, 2, 3], [3, 2, 1], [facts.length, 1, 2]]) {
+      const idx = validPick(pick, facts.length);
+      if (!idx) continue;
+      const { highlights } = buildSummary(innings, 30, idx);
+      const orders = highlights.map((h) => facts.find((f) => f.text === h).order);
+      assert.deepEqual(orders, [...orders].sort((a, b) => a - b), highlights.join(' | '));
+    }
+  }
+});
+
 // ── Commentary service ──────────────────────────────────────────────────────
 
 test('one AI call per innings; its checked lines are used for bowled balls', async () => {
@@ -199,7 +353,8 @@ test('one AI call per innings; its checked lines are used for bowled balls', asy
   for (const ball of balls) {
     const line = service.lineFor(ball);
     assert.equal(line.source, 'ai');
-    assert.equal(line.text, `${ball.bowler} to ${ball.striker}, ${ball.score.runs}/${ball.score.wickets}`);
+    assert.equal(line.text, fakeLine({ ball: ball.ballIndex + 1, bowler: ball.bowler, batter: ball.striker,
+      score: `${ball.score.runs}/${ball.score.wickets}` }));
   }
   // Saved privately, so a new leader (or a restarted server) does not call again.
   const marker = await pool.query('SELECT count(*)::int AS n FROM commentary_requests');
@@ -217,7 +372,7 @@ test('a line that breaks the rules is replaced by a template', async () => {
   const service = makeService(sim, ai);
   const balls = await bowlInnings(sim);
   await service.pending;
-  for (const ball of balls) assert.deepEqual(service.lineFor(ball), { text: templateLine(ball), source: 'template' });
+  for (const ball of balls) assert.equal(service.lineFor(ball).source, 'template');
 });
 
 test('no fans, no key or an AI that is down: templates, and no ball waits', async () => {
@@ -308,8 +463,9 @@ test('each ball is followed by its commentary, live and in a replay, then a summ
   const summary = fan.messages.find((m) => m.type === 'summary');
   assert.equal(summary.source, 'ai');
   const inningsBalls = sim.balls.filter((b) => b.runNo === 1 && b.innings === 1);
-  const facts = summaryFacts(inningsBalls, 30).map((f) => f.text);
-  assert.deepEqual(summary.highlights, facts.slice(0, 3)); // the fake AI picked facts 1, 2, 3
+  const facts = summaryFacts(inningsBalls, 30);
+  const picked = facts.slice(0, 3).sort((a, b) => a.order - b.order).map((f) => f.text); // in match order
+  assert.deepEqual(summary.highlights, picked); // the fake AI picked facts 1, 2, 3
   assert.doesNotMatch(JSON.stringify(summary), /Invented/);
 
   // The scoreboard has the same lines for its recent balls.

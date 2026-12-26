@@ -18,23 +18,81 @@
 import { readFileSync } from 'node:fs';
 import { MODELS } from './models.js';
 import { AiUnavailable, parseJson } from './groq.js';
-import { ballFacts, eventOf, allowedNumbers, numbersIn, playersIn, replayInnings, formatOvers, runRate } from './facts.js';
+import { ALL_PLAYERS, ballFacts, eventOf, allowedNumbers, numbersIn, playersIn, replayInnings, formatOvers, runRate } from './facts.js';
 import { toPublicBall } from '../matches/ballJson.js';
 
 const TEMPLATES = JSON.parse(readFileSync(new URL('./templates.json', import.meta.url), 'utf8'));
 
-function fill(template, values) {
-  return template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
+// ── Templates ───────────────────────────────────────────────────────────────
+// A template may use a fact only when that fact is true and worth saying for this ball.
+// Each placeholder's value comes from the ball (b) or its fact sheet (f); null = can't use it.
+const PLACEHOLDERS = {
+  bowler: (b) => b.bowler,
+  batter: (b) => b.striker,
+  kind: (b) => b.wicketKind,
+  score: (b, f) => f?.score ?? `${b.score.runs}/${b.score.wickets}`,
+  batterRuns: (b, f) => f?.batterRuns ?? null,
+  batterBalls: (b, f) => f?.batterBalls ?? null,
+  streak: (b, f) => (f?.dotStreak >= 2 ? f.dotStreak : null),
+  dotsBefore: (b, f) => (f?.dotsBefore >= 3 ? f.dotsBefore : null),
+  partnership: (b, f) => (f?.partnershipRuns >= 10 ? f.partnershipRuns : null),
+  needed: (b, f) => (f?.needed > 0 && f.ballsLeft > 0 ? f.needed : null),
+  ballsLeft: (b, f) => (f?.needed > 0 && f.ballsLeft > 0 ? f.ballsLeft : null),
+  rate: (b, f) => f?.requiredRate ?? null,
+  overBoundaries: (b, f) => (f?.overBoundaries >= 2 ? f.overBoundaries : null),
+  milestone: (b, f) => f?.milestone ?? null,
+  bowlerWickets: (b, f) => (f?.bowlerWickets >= 2 ? f.bowlerWickets : null),
+};
+const BASIC = new Set(['bowler', 'batter', 'kind', 'score']); // usable without a fact sheet
+
+// Fills a template, or returns null if one of its facts is missing for this ball.
+export function fillTemplate(template, ball, f) {
+  let missing = false;
+  const text = template.replace(/\{(\w+)\}/g, (_, key) => {
+    if (!f && !BASIC.has(key)) missing = true;
+    const value = PLACEHOLDERS[key]?.(ball, f);
+    if (value === null || value === undefined) missing = true;
+    return String(value);
+  });
+  return missing ? null : text;
 }
 
-// A template line for one ball. The same ball always gets the same line.
-export function templateLine(ball) {
+const usesFacts = (template) => [...template.matchAll(/\{(\w+)\}/g)].some(([, key]) => !BASIC.has(key));
+
+// The "wording" of a line, ignoring names and numbers: two lines with the same wording look
+// like a repeat to a fan. "SIX! Rao hits Das for six, 8/0" -> "six # hits # for six #"
+const NAME_PARTS = [...new Set([...ALL_PLAYERS, ...ALL_PLAYERS.flatMap((n) => n.split(' ')),
+  'Mumbai Meteors', 'Chennai Comets', 'Mumbai', 'Chennai', 'Meteors', 'Comets'])]
+  .sort((a, b) => b.length - a.length);
+const NAME_RE = new RegExp(`\\b(${NAME_PARTS.join('|')})\\b`, 'gi');
+export function wordingKey(line) {
+  return line.replace(NAME_RE, '#').replace(/\d+(\.\d+)?/g, '#').toLowerCase()
+    .replace(/[^a-z#\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// Picks a template for a ball. history: the innings' balls up to and including this one (or
+// null if not known, then only templates that need no facts). recent: wording keys of the
+// last 10 lines shown, which the line must not repeat. Templates with facts come first.
+export function pickTemplate(ball, { history = null, recent = new Set(), maxLegalBalls = 30 } = {}) {
+  const facts = history ? ballFacts(history, maxLegalBalls) : null;
+  const f = facts?.at(-1) ?? null;
   const list = TEMPLATES[eventOf(ball)];
-  const pick = list[(ball.seq ?? ball.ballIndex) % list.length];
-  return fill(pick, {
-    bowler: ball.bowler, batter: ball.striker, kind: ball.wicketKind,
-    score: `${ball.score.runs}/${ball.score.wickets}`,
-  });
+  const usable = [];
+  for (let k = 0; k < list.length; k++) {
+    const template = list[((ball.seq ?? ball.ballIndex) + k) % list.length];
+    const text = fillTemplate(template, ball, f);
+    if (!text) continue;
+    const ok = f ? checkLine(text, history, facts, history.length - 1) : basicLineOk(text, ball);
+    if (ok) usable.push({ text, rich: usesFacts(template) });
+  }
+  const fresh = usable.filter((c) => !recent.has(wordingKey(c.text)));
+  const choices = fresh.length ? fresh : usable;
+  return (choices.find((c) => c.rich) ?? choices[0]).text;
+}
+
+// A template line for one ball when no fact sheet is available (a server without the lease).
+export function templateLine(ball) {
+  return pickTemplate(ball);
 }
 
 // Players who have appeared by ball i (batted, bowled or got out).
@@ -64,7 +122,26 @@ export function checkLine(line, balls, facts, i) {
   const appeared = appearedBy(balls, i);
   if (playersIn(line).some((name) => !appeared.has(name))) return false;
   if (mentionsMissingDetail(line)) return false;
-  return EVENT_WORDS.every(([words, fits]) => !words.test(line) || fits(balls[i]));
+  if (!EVENT_WORDS.every(([words, fits]) => !words.test(line) || fits(balls[i]))) return false;
+  return LIVELY_WORDS.every(([words, fits]) => !words.test(line) || fits(balls[i], facts[i]));
+}
+
+// Lively words, allowed only when this ball's facts support them (b: the ball, f: its facts).
+const LIVELY_WORDS = [
+  [/\b(pressure|squeez\w*|tight|stranglehold)\b/i, (b, f) => f.dotStreak >= 3 || f.dotsBefore >= 3 || Number(f.requiredRate) >= 12],
+  [/\b(big hit|huge|massive|monster|launch\w*)\b/i, (b) => b.runsBat === 6],
+  [/\b(fifty|half-century|milestone|landmark|brings up)\b/i, (b, f) => f.milestone !== null],
+  [/\b(in a row|on the trot|consecutive|another dot)\b/i, (b, f) => f.dotStreak >= 2],
+  [/\b(another boundary|back-to-back|boundaries)\b/i, (b, f) => f.overBoundaries >= 2 && (b.runsBat === 4 || b.runsBat === 6)],
+  [/\b(partnership|stand)\b/i, (b, f) => f.partnershipRuns >= 10],
+  [/\b(chase|chasing|target|needs?|needed|required|asking rate)\b/i, (b) => b.target !== null],
+];
+
+// For a line with no fact sheet: no banned or lively words, and the event words fit.
+function basicLineOk(line, ball) {
+  if (mentionsMissingDetail(line)) return false;
+  if (!EVENT_WORDS.every(([words, fits]) => !words.test(line) || fits(ball))) return false;
+  return LIVELY_WORDS.every(([words]) => !words.test(line));
 }
 
 // Words about things our ball data does not contain: shot type, direction, fielders, the crowd,
@@ -107,7 +184,9 @@ export function mentionsMissingDetail(line) {
 const at = (b) => `Over ${b.over - 1}.${b.ballInOver}`;
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`; // count(1, 'ball', 'balls') -> '1 ball'
 
-// Up to 10 facts, each { text, weight } (weight: how our code ranks it when it picks).
+// Up to 10 facts, each { text, weight, order }. weight: how our code ranks it when it picks.
+// order: where it happened in the innings (ball index), so highlights show in match order;
+// facts about the whole innings (top scorer, totals) come last.
 export function summaryFacts(balls, maxLegalBalls) {
   const state = replayInnings(balls, maxLegalBalls).at(-1);
   const facts = [];
@@ -116,10 +195,10 @@ export function summaryFacts(balls, maxLegalBalls) {
   const bowlers = Object.values(state.bowlers).sort((a, b) => b.wickets - a.wickets || a.runs - b.runs);
 
   for (const b of balls.filter((x) => x.isWicket).slice(0, 4)) {
-    facts.push({ text: `${at(b)}: ${b.bowler} dismissed ${b.playerOut} (${b.wicketKind})`, weight: 5 });
+    facts.push({ text: `${at(b)}: ${b.bowler} dismissed ${b.playerOut} (${b.wicketKind})`, weight: 5, order: b.ballIndex });
   }
   for (const b of balls.filter((x) => x.runsBat === 6).slice(0, 3)) {
-    facts.push({ text: `${at(b)}: ${b.striker} hit ${b.bowler} for six`, weight: 4 });
+    facts.push({ text: `${at(b)}: ${b.striker} hit ${b.bowler} for six`, weight: 4, order: b.ballIndex });
   }
   if (batters[0]) {
     facts.push({ text: `${batters[0].name} top-scored with ${batters[0].runs} off ${count(batters[0].balls, 'ball', 'balls')}`, weight: 6 });
@@ -132,23 +211,24 @@ export function summaryFacts(balls, maxLegalBalls) {
   // Runs per over: the most expensive one, and a maiden if there was one.
   const overs = new Map();
   for (const b of balls) {
-    const o = overs.get(b.over) ?? { over: b.over, bowler: b.bowler, runs: 0, legal: 0 };
+    const o = overs.get(b.over) ?? { over: b.over, bowler: b.bowler, runs: 0, legal: 0, last: 0 };
+    o.last = b.ballIndex;
     o.runs += b.runsBat + b.extraRuns;
     if (b.extraType !== 'wide' && b.extraType !== 'no_ball') o.legal += 1;
     overs.set(b.over, o);
   }
   const list = [...overs.values()];
   const dear = [...list].sort((a, b) => b.runs - a.runs || a.over - b.over)[0];
-  if (dear) facts.push({ text: `Over ${dear.over}, bowled by ${dear.bowler}, cost ${count(dear.runs, 'run', 'runs')}`, weight: 3 });
+  if (dear) facts.push({ text: `Over ${dear.over}, bowled by ${dear.bowler}, cost ${count(dear.runs, 'run', 'runs')}`, weight: 3, order: dear.last });
   const maiden = list.find((o) => o.runs === 0 && o.legal === 6);
-  if (maiden) facts.push({ text: `${maiden.bowler} bowled a maiden in over ${maiden.over}`, weight: 3 });
+  if (maiden) facts.push({ text: `${maiden.bowler} bowled a maiden in over ${maiden.over}`, weight: 3, order: maiden.last });
 
   const fours = batters.reduce((n, b) => n + b.fours, 0);
   const sixes = batters.reduce((n, b) => n + b.sixes, 0);
   facts.push({ text: `${count(fours, 'four', 'fours')} and ${count(sixes, 'six', 'sixes')} in the innings`, weight: 1 });
   const e = state.extras;
   facts.push({ text: `Extras: ${e.wides + e.noBalls + e.byes} (${count(e.wides, 'wide', 'wides')}, ${count(e.noBalls, 'no-ball', 'no-balls')}, ${count(e.byes, 'bye', 'byes')})`, weight: 0 });
-  return facts.slice(0, 10);
+  return facts.slice(0, 10).map((f) => ({ order: Infinity, ...f }));
 }
 
 // The summary sentence, always written by our code.
@@ -185,9 +265,10 @@ export function validPick(pick, factCount) {
 export function buildSummary(balls, maxLegalBalls, aiPick = null) {
   const facts = summaryFacts(balls, maxLegalBalls);
   const pick = aiPick && aiPick.every((i) => i < facts.length) ? aiPick : codePick(facts);
+  const inMatchOrder = [...pick].sort((a, b) => facts[a].order - facts[b].order || a - b);
   return {
     text: summaryText(balls, maxLegalBalls),
-    highlights: pick.map((i) => facts[i].text),
+    highlights: inMatchOrder.map((i) => facts[i].text),
     source: pick === aiPick ? 'ai' : 'template',
   };
 }
@@ -201,6 +282,16 @@ Rules for every line:
   no direction or field position (covers, point, third man, deep, the rope...), no fielders or
   keeper, no crowd, no pitch or ground, no kind of delivery (short, full, yorker, spin...), no
   umpire. Say who bowled, who batted, what happened, the runs and the score.
+- Each ball also has facts you can use: dotStreak (dots in a row), dotsBefore, overBoundaries
+  (fours and sixes in this over), batterRuns/batterBalls, milestone (25 or 50 just reached),
+  partnershipRuns/partnershipBalls, bowlerWickets, and in a chase needed, ballsLeft and
+  requiredRate.
+- Lively words only when the facts support them: "pressure" or "tight" needs dotStreak or
+  dotsBefore of 3 or more, or requiredRate of 12 or more; "big hit", "huge" or "massive" needs
+  a six; "fifty" or "milestone" needs a milestone; "in a row" needs dotStreak of 2 or more;
+  "another boundary" needs overBoundaries of 2 or more; "partnership" needs partnershipRuns
+  of 10 or more; "target", "needed" or "chase" only in a chase.
+- Vary your sentences: never start two lines the same way or reuse the same wording.
 Then pick the 3 best highlights of the innings from "summaryFacts" by their number "n".
 Reply with JSON only: {"lines":[{"ball":<ball number>,"text":"..."}],"highlights":[n,n,n]}`;
 
@@ -210,6 +301,7 @@ export class CommentaryService {
     this.lines = new Map(); // "run/innings/ballIndex" -> checked AI line (private until bowled)
     this.summaries = new Map(); // "run/innings" -> the AI's 3 fact numbers, 0-based (private until the innings ends)
     this.decided = new Map(); // "run/innings/ballIndex" -> the line shown for a bowled ball (decided once)
+    this.recent = []; // wording keys of the last 10 lines shown, oldest first
     this.pending = Promise.resolve(); // background work, for tests to wait on
 
     simulator.on('planned', (position) => this.maybeGenerate(position));
@@ -347,12 +439,31 @@ export class CommentaryService {
   lineFor(ball) {
     const key = `${ball.runNo}/${ball.innings}/${ball.ballIndex}`;
     let line = this.decided.get(key);
-    if (!line) {
-      const ai = this.lines.get(key);
-      line = ai ? { text: ai, source: 'ai' } : { text: templateLine(ball), source: 'template' };
-      this.decided.set(key, line);
+    if (line) return line;
+    // A line may not repeat the wording of any of the last 10 lines shown.
+    const recent = new Set(this.recent);
+    const ai = this.lines.get(key);
+    if (ai && !recent.has(wordingKey(ai))) {
+      line = { text: ai, source: 'ai' };
+    } else {
+      const history = this.historyFor(ball);
+      line = { text: pickTemplate(ball, { history, recent, maxLegalBalls: this.maxLegalBalls() }), source: 'template' };
     }
+    this.decided.set(key, line);
+    this.recent.push(wordingKey(line.text));
+    if (this.recent.length > 10) this.recent.shift();
     return line;
+  }
+
+  // The innings' balls up to and including this one, if this server has them all in memory
+  // (the leader). Templates use it for facts such as the dot streak or the partnership.
+  historyFor(ball) {
+    if (!this.simulator.canServe()) return null;
+    const history = this.simulator.balls.filter(
+      (b) => b.runNo === ball.runNo && b.innings === ball.innings && b.ballIndex <= ball.ballIndex
+    );
+    const complete = history.length === ball.ballIndex + 1 && history.every((b, i) => b.ballIndex === i);
+    return complete ? history : null;
   }
 
   // Only once the innings has ended. inningsBalls: its bowled balls.
