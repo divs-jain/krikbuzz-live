@@ -288,3 +288,72 @@ h2 {
 .board td:last-child, .board th:last-child { text-align: right; }
 .board tr.me { background: #fff4d6; font-weight: 600; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ── Step 8: layout, commentary, Ask, chat, summary ─────────────────────── */
+
+/* Skip link: hidden off screen until it gets keyboard focus. */
+.skip-link {
+  position: absolute;
+  left: 8px;
+  top: -48px;
+  padding: 8px 12px;
+  background: #fff;
+  color: #0b6e4f;
+  font-weight: 700;
+  border-radius: 8px;
+  z-index: 10;
+}
+.skip-link:focus { top: 8px; outline: 3px solid #1d4ed8; }
+
+a:focus-visible,
+[tabindex='0']:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+
+/* Phones: one column. Wide screens: two columns side by side. */
+.page:has(.layout) { max-width: 960px; }
+/* minmax(0, 1fr): a column may shrink below its content's width, so long names wrap instead
+   of making the page wider than the phone. */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 32px; }
+@media (min-width: 800px) {
+  .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+}
+
+.loading { color: #4b5563; }
+
+.recent .ball-what { font-weight: 600; }
+.recent .line { display: block; color: #374151; }
+
+.row { display: flex; gap: 8px; }
+.row input { flex: 1; min-width: 0; }
+.row button { margin: 0; padding: 0 16px; }
+
+.answer {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #d8dce2;
+}
+.answer p { margin: 0; }
+.answer-q { color: #4b5563; font-size: 0.9rem; }
+
+.chat-list {
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  list-style: none;
+  background: #fff;
+  border: 1px solid #d8dce2;
+  border-radius: 8px;
+}
+.chat-list li { padding: 4px 0; overflow-wrap: anywhere; }
+.chat-name { font-weight: 700; color: #0b6e4f; }
+
+.summary {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #eef6f2;
+  border: 1px solid #b9dccb;
+}
+.summary h2 { margin-top: 0; }
+.summary ul { margin: 8px 0 0; padding-left: 20px; }

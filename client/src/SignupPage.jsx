@@ -26,7 +26,7 @@ export default function SignupPage({ onLoggedIn, onShowLogin }) {
   }
 
   return (
-    <main className="page">
+    <main id="main" className="page">
       <h1>Create account</h1>
       <form onSubmit={handleSubmit}>
         <label htmlFor="signup-name">Name</label>

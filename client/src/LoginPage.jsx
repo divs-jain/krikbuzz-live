@@ -22,7 +22,7 @@ export default function LoginPage({ onLoggedIn, onShowSignup }) {
   }
 
   return (
-    <main className="page">
+    <main id="main" className="page">
       <h1>Log in</h1>
       <form onSubmit={handleSubmit}>
         <label htmlFor="login-email">Email</label>

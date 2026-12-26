@@ -32,6 +32,8 @@ export default function App() {
 
   return (
     <>
+      {/* Skip link: the first Tab press shows it, so keyboard users can jump past the top bar. */}
+      <a className="skip-link" href="#main">Skip to content</a>
       <header className="top-bar">
         <button type="button" className="brand" onClick={() => setView('match')}>
           Krikbuzz Live
@@ -55,7 +57,7 @@ export default function App() {
         <SignupPage onLoggedIn={handleLoggedIn} onShowLogin={() => setView('login')} />
       )}
       {view === 'match' && (
-        <main className="page">
+        <main id="main" className="page">
           <MatchPage user={user} onLogin={() => setView('login')} />
         </main>
       )}

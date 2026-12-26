@@ -7,9 +7,9 @@ const STATUS_TEXT = {
   error: 'Offline',
 };
 
-export default function Scoreboard({ view, status, error }) {
+export default function Scoreboard({ view, status, error, commentary = {} }) {
   if (!view) {
-    return error ? <p role="alert" className="error">{error}</p> : <p role="status">Loading match…</p>;
+    return error ? <p role="alert" className="error">{error}</p> : <p role="status" className="loading">Loading match…</p>;
   }
 
   const { match, live, recentBalls, previousResult } = view;
@@ -66,12 +66,14 @@ export default function Scoreboard({ view, status, error }) {
             ))}
           </ul>
 
-          <h2>Recent balls</h2>
+          <h2>Commentary</h2>
           <ol className="recent" reversed>
             {[...recentBalls].reverse().map((ball) => (
               <li key={ball.seq}>
                 <span className="ball-over">{ball.over - 1}.{ball.ballInOver}</span>{' '}
-                {describe(ball)}
+                <span className="ball-what">{describe(ball)}</span>
+                {/* Commentary arrives a moment after its ball, as a separate message. */}
+                {commentary[ball.seq] && <span className="line">{commentary[ball.seq].text}</span>}
               </li>
             ))}
           </ol>
@@ -90,7 +92,7 @@ function chipKind(chip) {
   return 'run';
 }
 
-// One line of plain text per ball (step 7 adds AI commentary).
+// The facts of one ball in plain text; its commentary line is shown under it.
 function describe(ball) {
   const who = `${ball.bowler} to ${ball.striker}`;
   if (ball.isWicket) return `${who}, OUT (${ball.wicketKind})!`;

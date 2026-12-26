@@ -1,7 +1,10 @@
 // useMatchFeed: the live scoreboard of one match, kept up to date over a WebSocket.
 //
-//   const { view, status, error, leaderboard } = useMatchFeed('demo');
+//   const { view, status, error, leaderboard, commentary, summary, chat, connection } = useMatchFeed('demo');
 //   status: 'connecting' | 'live' | 'reconnecting' | 'error'
+//   commentary: { seq: { text, source } } for recent balls; summary: the last innings summary;
+//   chat: new chat messages since the page loaded; connection: counts connections, so the chat
+//   panel can reload its messages after a reconnect (messages sent while away are not replayed).
 //
 // How it works:
 //   1. Load the scoreboard once with GET /api/matches/:id. It includes this loop's balls and
@@ -27,6 +30,10 @@ export function useMatchFeed(matchId) {
   const [status, setStatus] = useState('connecting');
   const [error, setError] = useState('');
   const [leaderboard, setLeaderboard] = useState(null); // top 20, sent by the server after each change
+  const [commentary, setCommentary] = useState({});
+  const [summary, setSummary] = useState(null);
+  const [chat, setChat] = useState([]);
+  const [connection, setConnection] = useState(0);
 
   useEffect(() => {
     // Everything below lives as long as this page shows this match.
@@ -49,7 +56,9 @@ export function useMatchFeed(matchId) {
       loopBalls = data.loopBalls;
       previousResult = data.previousResult;
       lastSeq = data.lastSeq;
-      if (!stopped) setView(data);
+      if (stopped) return;
+      setView(data);
+      setCommentary(Object.fromEntries((data.commentary ?? []).map((c) => [c.seq, c])));
     }
 
     function addBall(ball) {
@@ -103,8 +112,15 @@ export function useMatchFeed(matchId) {
           }
           attempt = 0;
           setStatus('live');
+          setConnection((n) => n + 1);
         } else if (message.type === 'ball') {
           addBall(message);
+        } else if (message.type === 'commentary') {
+          setCommentary((old) => keepRecent({ ...old, [message.seq]: message }));
+        } else if (message.type === 'summary') {
+          setSummary(message);
+        } else if (message.type === 'chat') {
+          setChat((old) => [...old.slice(-99), message]);
         } else if (message.type === 'leaderboard') {
           setLeaderboard(message.top);
         }
@@ -181,5 +197,13 @@ export function useMatchFeed(matchId) {
     };
   }, [matchId]);
 
-  return { view, status, error, leaderboard };
+  return { view, status, error, leaderboard, commentary, summary, chat, connection };
+}
+
+// Keep the commentary of the newest 60 balls only, so a page open all day stays small.
+function keepRecent(lines) {
+  const seqs = Object.keys(lines).map(Number);
+  if (seqs.length <= 60) return lines;
+  const cut = seqs.sort((a, b) => b - a)[59];
+  return Object.fromEntries(Object.entries(lines).filter(([seq]) => Number(seq) >= cut));
 }
