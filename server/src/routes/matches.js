@@ -1,6 +1,7 @@
 // GET  /api/matches
 // GET  /api/matches/:id               the scoreboard
 // GET  /api/matches/:id/balls?since=  every bowled ball after seq `since`
+// POST /api/matches/:id/ask           { question } -> { answer }, no login (see ai/ask.js)
 // POST /api/matches/:id/simulate      admin only: { action: "bowl" } or { action: "speed", msPerBall }
 //
 // Only the `balls` table is read here, never planned_balls.
@@ -12,11 +13,19 @@ import * as store from '../simulator/store.js';
 import { toPublicBall } from '../matches/ballJson.js';
 import { loadMatchViewFromDb } from '../matches/view.js';
 import { parseSince } from '../matches/since.js';
+import { templateLine } from '../ai/commentary.js';
+import { answerQuestion, loopData } from '../ai/ask.js';
+import { RateLimiter } from '../chat/rateLimit.js';
+
+export const MAX_QUESTION_LENGTH = 300;
 
 // simulators: { matchId: Simulator } for the matches this server may bowl (from index.js).
 // viewCacheMs: reuse a scoreboard built from the database for this long (default 1 second).
-export function matchesRouter({ simulators = {}, viewCacheMs = 1000 } = {}) {
+// commentary: { matchId: CommentaryService } on this server (lines for bowled balls only).
+// ai: the AI client for "Ask the match" (null: keywords only).
+export function matchesRouter({ simulators = {}, viewCacheMs = 1000, commentary = {}, ai = null } = {}) {
   const router = express.Router();
+  const askLimit = new RateLimiter({ limit: 20, windowMs: 60_000 });
   const viewCache = new Map(); // matchId -> { time, view }
 
   // The scoreboard. The simulator leader answers from memory; any other server reads the
@@ -47,7 +56,13 @@ export function matchesRouter({ simulators = {}, viewCacheMs = 1000 } = {}) {
   router.get('/:id', async (req, res) => {
     const view = await getView(req.params.id);
     if (!view) return res.status(404).json({ error: 'Match not found' });
-    res.json(view);
+    // The commentary of the recent (bowled) balls; newer lines come over the WebSocket.
+    const service = simulators[req.params.id]?.canServe() ? commentary[req.params.id] : null;
+    const lines = view.recentBalls.map((b) => ({
+      seq: b.seq,
+      ...(service ? service.lineFor(b) : { text: templateLine(b), source: 'template' }),
+    }));
+    res.json({ ...view, commentary: lines });
   });
 
   router.get('/:id/balls', async (req, res) => {
@@ -66,6 +81,25 @@ export function matchesRouter({ simulators = {}, viewCacheMs = 1000 } = {}) {
     const rows = await store.loadBallsSince(pool, match.id, since);
     const oldestSeq = await store.loadOldestSeq(pool, match.id);
     res.json({ balls: rows.map(toPublicBall), oldestSeq });
+  });
+
+  router.post('/:id/ask', async (req, res) => {
+    const limit = askLimit.hit(`ip:${req.ip}`);
+    if (!limit.ok) {
+      res.set('Retry-After', String(Math.ceil(limit.retryAfterMs / 1000)));
+      return res.status(429).json({ error: 'Slow down: at most 20 questions a minute' });
+    }
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    if (!question || question.length > MAX_QUESTION_LENGTH) {
+      return res.status(400).json({ error: `question must be 1 to ${MAX_QUESTION_LENGTH} characters` });
+    }
+    const view = await getView(req.params.id);
+    if (!view) return res.status(404).json({ error: 'Match not found' });
+
+    // Only bowled balls of the current loop: the view never contains planned balls.
+    const data = loopData(view.loopBalls, view.previousResult, view.match.oversPerInnings);
+    const result = await answerQuestion({ ai, question, data });
+    res.json(result);
   });
 
   router.post('/:id/simulate', requireAuth, requireAdmin, async (req, res) => {

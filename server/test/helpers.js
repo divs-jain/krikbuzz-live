@@ -53,7 +53,8 @@ export async function resetUsers() {
 // Deletes all balls, plans and leases, and restarts seq at 1 (test database only).
 export async function resetMatchData() {
   await pool.query(
-    'TRUNCATE balls, planned_balls, simulator_leases, predictions, prediction_totals RESTART IDENTITY'
+    'TRUNCATE balls, planned_balls, simulator_leases, predictions, prediction_totals, ' +
+      'commentary_requests, planned_commentary, ai_usage RESTART IDENTITY'
   );
 }
 

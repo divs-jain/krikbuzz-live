@@ -1,0 +1,82 @@
+{
+  "dot": [
+    "{bowler} keeps it tight, {batter} can't get it away",
+    "Dot ball. {bowler} on the money, tension builds",
+    "{batter} defends solidly, no run",
+    "{bowler} beats the bat! {batter} plays and misses",
+    "Good length from {bowler}, {batter} blocks it",
+    "{bowler} squeezes in another dot, {batter} stays patient"
+  ],
+  "single": [
+    "{batter} nudges {bowler} into the gap for a single",
+    "Quick single, {batter} rotates the strike",
+    "{batter} works it off the pads for one",
+    "{batter} dabs it to third man and scampers through",
+    "Pushed into the covers, {batter} takes one",
+    "{batter} taps {bowler} and darts across for a single"
+  ],
+  "two": [
+    "{batter} flicks it into the gap and comes back for two",
+    "Good running! {batter} turns one into two",
+    "{batter} drives {bowler} through the covers for a couple",
+    "{batter} hustles back for the second, two runs",
+    "Placed into the deep, {batter} picks up two",
+    "{batter} works {bowler} away and they run two"
+  ],
+  "three": [
+    "{batter} times it well, the fielder cuts it off: three runs",
+    "Excellent running, {batter} gets three",
+    "{batter} drives {bowler} into the deep and they run three",
+    "Chased down just short of the rope, {batter} takes three",
+    "{batter} finds the gap, three to the total",
+    "{batter} pushes hard for the third and makes it"
+  ],
+  "four": [
+    "FOUR! {batter} cracks {bowler} to the rope",
+    "{batter} finds the boundary, that raced away for four",
+    "Shot! {batter} drives {bowler} through the covers for four",
+    "FOUR! {batter} pulls it hard, no stopping that",
+    "{batter} threads the gap, four runs",
+    "Too short from {bowler}, {batter} punishes it for four"
+  ],
+  "six": [
+    "SIX! {batter} launches {bowler} into the stands",
+    "{batter} clears the rope with ease, that's six",
+    "Massive hit! {batter} sends {bowler} over long-on for six",
+    "SIX! {batter} picks the length early and goes big",
+    "{batter} goes downtown, six more",
+    "Up, up and away! {batter} hits {bowler} for six"
+  ],
+  "wide": [
+    "Wide. {bowler} strays down the leg side",
+    "{bowler} loses his line, the umpire signals wide",
+    "Too wide outside off, an extra run",
+    "Wide called, {bowler} will have to bowl that again",
+    "{bowler} sprays it wide, a gift for the batting side",
+    "Down the leg side from {bowler}, wide"
+  ],
+  "no_ball": [
+    "No-ball! {bowler} oversteps, free hit coming up",
+    "{bowler} overstepped, that's a no-ball and a free hit next",
+    "No-ball from {bowler}, the batting side will enjoy the free hit",
+    "Front foot no-ball, {bowler} gives away an extra",
+    "{bowler} oversteps, extra run and a free hit to follow",
+    "No-ball called, pressure on {bowler} now"
+  ],
+  "bye": [
+    "Byes! It beats {batter} and the keeper, they run",
+    "The keeper misses it, byes added",
+    "Past everyone, the batters pinch byes",
+    "{batter} lets it go, the keeper fumbles, byes",
+    "Byes taken as it slips past the keeper",
+    "Extras: it beats the keeper and they run"
+  ],
+  "wicket": [
+    "OUT! {batter} goes, {kind}, {bowler} strikes",
+    "Wicket! {bowler} gets {batter}, {kind}",
+    "{batter} has to walk, {kind}. Big moment for {bowler}",
+    "Gone! {batter} is out {kind}, {bowler} celebrates",
+    "{bowler} breaks through! {batter} departs, {kind}",
+    "That's out! {batter} {kind}, score now {score}"
+  ]
+}

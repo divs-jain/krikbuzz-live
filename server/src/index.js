@@ -13,6 +13,7 @@ import { PredictionScorer } from './predictions/scorer.js';
 import { ChatBus } from './realtime/chatBus.js';
 import { AiBudget } from './ai/budget.js';
 import { GroqClient } from './ai/groq.js';
+import { CommentaryService } from './ai/commentary.js';
 
 // Tokens signed with a short or missing secret are easy to fake, so refuse to start.
 if (config.jwtSecret.length < 32) {
@@ -28,18 +29,21 @@ try {
 }
 
 // The AI client, or null without a key (then every AI feature uses its fallback).
-const ai = config.groqApiKey ? new GroqClient({ apiKey: config.groqApiKey, budget: new AiBudget({ db: pool }) }) : null;
+const budget = new AiBudget({ db: pool });
+const ai = config.groqApiKey ? new GroqClient({ apiKey: config.groqApiKey, budget }) : null;
 if (!ai) console.log('GROQ_API_KEY not set: AI features use their fallbacks');
 
 const simulator = new Simulator({ db: simulatorPool, matchId: 'demo' });
 new PredictionScorer({ db: pool, simulator }); // scores predictions while this server leads
-const hub = new MatchHub({ db: pool, matchId: 'demo', simulator });
+// Writes AI commentary in the background while this server leads and fans are connected.
+const commentary = new CommentaryService({ db: pool, ai, simulator, budget });
+const hub = new MatchHub({ db: pool, matchId: 'demo', simulator, commentary });
 await hub.init();
 hub.start();
 
 // A plain Node HTTP server running our Express app. The WebSocket server uses the same
 // server and port: /ws requests are handed to it.
-const server = http.createServer(createApp({ simulators: { demo: simulator }, ai }));
+const server = http.createServer(createApp({ simulators: { demo: simulator }, ai, commentary: { demo: commentary } }));
 const realtime = attachWebSocket(server, { hubs: { demo: hub } });
 const chatBus = new ChatBus({
   connectionString: config.databaseUrl,

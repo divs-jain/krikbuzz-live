@@ -16,7 +16,9 @@ const clientDist = fileURLToPath(new URL('../../client/dist/', import.meta.url))
 // viewCacheMs: how long a server without the simulator reuses a scoreboard (tests use 0).
 // predictionTestDelayMs: tests only.
 // ai: the AI client (null without GROQ_API_KEY: features use their fallbacks).
-export function createApp({ simulators = {}, viewCacheMs = 1000, predictionTestDelayMs = 0, ai = null } = {}) {
+export function createApp({
+  simulators = {}, viewCacheMs = 1000, predictionTestDelayMs = 0, ai = null, commentary = {},
+} = {}) {
   const app = express();
   // Render's proxy is one hop in front of us: req.ip is then the fan's real IP.
   app.set('trust proxy', 1);
@@ -29,7 +31,7 @@ export function createApp({ simulators = {}, viewCacheMs = 1000, predictionTestD
   });
 
   app.use('/api/auth', authRouter);
-  app.use('/api/matches', matchesRouter({ simulators, viewCacheMs }));
+  app.use('/api/matches', matchesRouter({ simulators, viewCacheMs, commentary, ai }));
   app.use('/api/matches', predictionsRouter({ testDelayMs: predictionTestDelayMs }));
   app.use('/api/matches', chatRouter({ ai }));
 

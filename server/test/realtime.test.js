@@ -328,7 +328,8 @@ test('the browser rebuilds exactly the server scoreboard from loopBalls plus new
   do last = await sim.bowlNow(); while (last.runNo < 2 || last.innings < 2); // into loop 2, innings 2
 
   const res = await fetch(`${baseUrl}/api/matches/demo`);
-  const view = await res.json();
+  const { commentary, ...view } = await res.json(); // commentary is added by the route, not the builder
+  assert.equal(commentary.length, view.recentBalls.length);
   const head = view.loopBalls.slice(0, -5);
   const rebuilt = buildMatchView(view.match, head, view.previousResult);
   // Then the last 5 balls arrive one by one, as over the WebSocket.

@@ -31,7 +31,8 @@ function followingInnings(position) {
     : { runNo: position.run_no + 1, innings: 1 };
 }
 
-// Events (EventEmitter): 'ball' after each new ball is saved, 'lead' when this server takes the lead.
+// Events (EventEmitter): 'ball' after each new ball is saved, 'lead' when this server takes the
+// lead, 'planned' when an innings has been planned.
 export class Simulator extends EventEmitter {
   constructor({
     db,
@@ -324,6 +325,7 @@ export class Simulator extends EventEmitter {
     }
     this.upcoming.push(...rows);
     this.lastPlanned = rows.at(-1);
+    this.emit('planned', { runNo, innings }); // the commentary service may write lines for it
   }
 
   // Load what the leader keeps in memory. When we take the lead: every stored ball (once).

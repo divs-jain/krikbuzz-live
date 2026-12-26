@@ -28,7 +28,8 @@ import { WebSocket } from 'ws';
 import * as store from '../simulator/store.js';
 import * as predictionStore from '../predictions/store.js';
 import { toPublicBall } from '../matches/ballJson.js';
-import { endsOver } from '../../../shared/predictions.js';
+import { endsOver, endsInnings } from '../../../shared/predictions.js';
+import { templateLine, templateSummary } from '../ai/commentary.js';
 
 export class MatchHub {
   constructor({
@@ -42,12 +43,16 @@ export class MatchHub {
     maxBufferedBytes = 1024 * 1024, // close a live fan with more than this waiting to be sent
     leaderboardCheckMs = 1000, // after an over ends, wait this long, then check the leaderboard
     oversPerInnings = 5,
+    commentary = null, // the CommentaryService of this match on this server (leader only)
     log = console,
   }) {
     Object.assign(this, {
       db, matchId, simulator, pollMs, replayGroupSize, replayBufferLow, replayStallMs,
       maxBufferedBytes, leaderboardCheckMs, oversPerInnings, log,
     });
+    this.commentary = commentary;
+    if (commentary) commentary.hasFans = () => this.fans.size > 0;
+    this.commentaryCache = new WeakMap(); // ball -> its commentary message (decided once)
     this.leaderboard = null; // { version, top, json } last sent to fans
     this.recentChatIds = new Set(); // chat ids already sent (a message can come twice after a reconnect)
     this.leaderboardTimer = null;
@@ -147,9 +152,46 @@ export class MatchHub {
       if (fan.state === 'joining') fan.held.push(ball);
       else this.sendLive(fan, ball);
     }
+    if (endsInnings(ball, this.oversPerInnings * 6)) this.sendSummary(ball);
     if (endsOver(ball, this.oversPerInnings * 6)) {
       clearTimeout(this.leaderboardTimer);
       this.leaderboardTimer = setTimeout(() => this.refreshLeaderboard(), this.leaderboardCheckMs);
+    }
+  }
+
+  // ── Commentary and innings summary ───────────────────────────────────────
+
+  // The commentary message of a bowled ball: the checked AI line if ready, else a template.
+  // Decided once per ball, so a replay shows the same line as the live feed did.
+  commentaryJson(ball) {
+    let json = this.commentaryCache.get(ball); // saves a stringify per fan
+    if (!json) {
+      const line = this.commentary ? this.commentary.lineFor(ball) : { text: templateLine(ball), source: 'template' };
+      json = JSON.stringify({ type: 'commentary', matchId: this.matchId, seq: ball.seq, ...line });
+      this.commentaryCache.set(ball, json);
+    }
+    return json;
+  }
+
+  // After the last ball of an innings: its summary with 3 highlights, to live fans.
+  async sendSummary(ball) {
+    if (this.fans.size === 0) return;
+    try {
+      const inningsBalls = this.simulator?.canServe()
+        ? this.simulator.balls.filter((b) => b.runNo === ball.runNo && b.innings === ball.innings)
+        : (await store.loadRunBalls(this.db, this.matchId, ball.runNo)).map(toPublicBall).filter((b) => b.innings === ball.innings);
+      const summary = this.commentary
+        ? this.commentary.summaryFor(inningsBalls)
+        : { ...templateSummary(inningsBalls, this.oversPerInnings * 6), source: 'template' };
+      const json = JSON.stringify({
+        type: 'summary', matchId: this.matchId, runNo: ball.runNo, innings: ball.innings,
+        battingTeam: ball.battingTeam, ...summary,
+      });
+      for (const fan of this.fans.values()) {
+        if (fan.state === 'live' && fan.socket.readyState === WebSocket.OPEN) fan.socket.send(json);
+      }
+    } catch (err) {
+      this.log.error(`Hub: could not send the innings summary: ${err.message}`);
     }
   }
 
@@ -222,6 +264,7 @@ export class MatchHub {
     }
     fan.socket.send(this.json(ball));
     fan.lastSent = ball.seq;
+    fan.socket.send(this.commentaryJson(ball)); // a separate message, right after the ball
   }
 
   // ── A fan connects ───────────────────────────────────────────────────────
@@ -231,6 +274,7 @@ export class MatchHub {
     // Step 1: start listening. From now on, new balls go to fan.held.
     const fan = { socket, state: 'joining', held: [], lastSent: since ?? 0 };
     this.fans.set(socket, fan);
+    if (this.fans.size === 1) this.commentary?.onFirstFan(); // background only, never awaited
 
     try {
       if (this.stale) await this.syncLastSent();
@@ -303,6 +347,7 @@ export class MatchHub {
         if (ball.seq <= fan.lastSent) continue;
         fan.socket.send(this.json(ball));
         fan.lastSent = ball.seq;
+        fan.socket.send(this.commentaryJson(ball));
       }
     }
     return this.waitForRoom(fan);

@@ -149,6 +149,8 @@ export async function insertPlan(db, rows) {
 export async function deleteOldRuns(db, matchId, firstRunToKeep) {
   await db.query('DELETE FROM planned_balls WHERE match_id = $1 AND run_no < $2', [matchId, firstRunToKeep]);
   await db.query('DELETE FROM balls WHERE match_id = $1 AND run_no < $2', [matchId, firstRunToKeep]);
+  await db.query('DELETE FROM planned_commentary WHERE match_id = $1 AND run_no < $2', [matchId, firstRunToKeep]);
+  await db.query('DELETE FROM commentary_requests WHERE match_id = $1 AND run_no < $2', [matchId, firstRunToKeep]);
 }
 
 // ── Reading ────────────────────────────────────────────────────────────────
