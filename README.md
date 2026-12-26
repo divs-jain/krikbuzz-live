@@ -14,7 +14,7 @@ Everything runs on free plans (see [Free-plan limits](#free-plan-limits)).
 server/   Node + Express API, WebSocket hub and simulator
 client/   React + Vite web app (mobile-first)
 shared/   Pure code used by both: scoring rules, teams, building the scoreboard
-scripts/  ws-load-test.js (50 WebSocket fans)
+scripts/  ws-load-test.js (50 WebSocket fans), make-icons.js, make-templates.js (run once)
 ```
 
 In production, one Node process serves the API, the WebSocket and the built React files.
@@ -140,8 +140,6 @@ UptimeRobot **HTTP(s)** monitor for `https://<your-app>.onrender.com/api/health`
 
 ## Design
 
-To be filled in as each step is built.
-
 ### Bandwidth and old balls
 
 Render and Supabase each allow 5 GB of traffic a month. A match loop is only 10 overs, so balls
@@ -229,6 +227,10 @@ There is no pause: the demo must always bowl at least every 3 seconds. Errors: 4
 |---|---|
 | `{"type":"hello","matchId","lastSeq","oldestSeq","runNo","gap"}` | first, once per connection |
 | `{"type":"ball","seq",...}` | each missed ball, then each new ball (same fields as `GET /balls`) |
+| `{"type":"commentary","seq","text","source"}` | right after each ball (`source`: `ai` or `template`) |
+| `{"type":"summary","runNo","innings","text","highlights","source"}` | after the last ball of an innings |
+| `{"type":"leaderboard","top"}` | after hello, and 1 s after an over that changed the top 20 |
+| `{"type":"chat","id","name","text","createdAt"}` | each new chat message |
 | `{"type":"error","error"}` | before closing with 4400 (bad `since`) or 4404 (unknown match) |
 
 `since` missing = new balls only. `since` ahead of the server = new balls only, and
@@ -301,6 +303,106 @@ Deleting test users (their predictions and totals go with them, `ON DELETE CASCA
 DELETE FROM users WHERE email LIKE 'live-test-%@example.com';
 ```
 
+### Chat
+
+`POST /api/matches/demo/chat {text}` runs these checks in order:
+
+1. Login (401).
+2. At most 5 messages per user in 10 seconds (429 with `Retry-After`).
+3. Length 1–300 after trimming (400).
+4. **Blocked-word check** (422). Our own list of English and Hindi/Hinglish abuse
+   (`server/src/chat/blockedWords.js`) runs first, so obvious abuse never spends an AI call.
+5. **AI moderation** (422 if abusive). `gpt-oss-20b` is tried first, then
+   `gpt-oss-safeguard-20b`, in at most 2.3 s in all. If both are down or their daily limit is
+   used up, the blocked-word result alone decides.
+6. Save, then send to every fan.
+
+How a message reaches fans on every server: the insert statement also runs
+`pg_notify('chat', ...)`. Every server keeps one database connection that runs `LISTEN chat`,
+and its hub sends each message to its live fans. If that connection drops, it reconnects and
+catches up from the last message id it saw. Only the newest 500 messages are kept.
+`GET /chat` returns the last 50. The page loads them again after every reconnect, because
+messages sent while a fan was away are not replayed.
+
+Failed logins are limited too: 5 per 15 minutes for each email and IP **together**. Many fans
+behind one IP (a college network) are not blocked by one person's mistakes, and one attacker
+can't lock out someone else's email from another IP. Only failures count; a success clears it.
+
+### AI (Groq free plan)
+
+Every AI feature has its own model and its own limits in `server/src/ai/models.js`. They are
+set about 10% under Groq's free limits:
+
+| Feature | Model | Our limit |
+|---|---|---|
+| Chat moderation | `openai/gpt-oss-20b`, backup `openai/gpt-oss-safeguard-20b` | 8/min (backup 2/min), 90/day |
+| Ask the match | `qwen/qwen3.8-27b` | 8/min, 90/day |
+| Commentary | `openai/gpt-oss-120b` | 8/min, 90/day, 180K tokens/day |
+
+How calls are counted (`server/src/ai/budget.js`):
+
+- Per day: our code counts calls and tokens for each model in the `ai_usage` table, so the
+  counts survive restarts.
+- A call is reserved before it is sent, with one conditional statement, so two servers can't
+  both take the last call.
+- Per minute: counted in memory.
+- If Groq answers 429, that model is paused.
+
+Automated tests use a fake AI (`server/test/fakeAi.js`) and never call Groq.
+
+**Commentary** (`server/src/ai/commentary.js`):
+
+- The simulator plans each innings in advance in the private `planned_balls` table. The leader
+  then makes **one AI call for the whole innings**: one line per ball, plus a summary with 3
+  highlights.
+- It calls only while fans are connected, and at most once per innings, even across restarts:
+  a row in `commentary_requests` claims the innings first.
+- After half the day's budget is used, only every third innings gets a call.
+- Our code checks every line before it can be shown (`checkLine`). Its numbers, player names
+  and event words ("out", "four", "six", "wide", "no-ball", "free hit") must fit **that ball
+  and earlier balls only**.
+- A line that fails the check, or is not ready when its ball is bowled, is replaced by a
+  template. The templates were written once by the AI during development, corrected by hand
+  and committed in `templates.json`; our code fills in the names.
+- The ball is always sent first, on time. Its line follows as a separate message:
+  `{"type":"commentary","seq","text","source"}`. A summary follows the last ball of an
+  innings: `{"type":"summary",...}`.
+- Lines and summaries are saved privately (`planned_commentary`) and read only for balls that
+  have been bowled. No route or message reads `planned_balls`.
+
+Measured with one real call: 31 of 31 lines passed the check. The call took 1.9 s and used
+about 3,600 tokens, so about 50 innings a day get AI commentary.
+
+**Ask the match** (`server/src/ai/ask.js`), `POST /ask {question}` → `{answer}`. No login,
+20 a minute per IP.
+
+1. Questions about the future ("who will win", "next ball", "predict") are refused at once.
+2. One AI call only **picks** one of 12 fixed functions and its arguments: score, top scorer,
+   best bowler, a batter, a bowler, extras, boundaries, run rate, chase, last wicket, last over,
+   previous result. The question is sent as untrusted data.
+3. Our code checks the pick: a known function, a real innings, a player who has appeared.
+4. Our code computes the answer from **bowled balls of the current loop** (never planned
+   ones) and writes the sentence. It also checks that every number in the answer is one it
+   computed.
+5. If no function fits, the answer is a refusal. If the AI is unavailable, keyword matching
+   picks the function.
+
+The AI never writes SQL, never calculates and never writes the answer, so it can't invent a
+statistic.
+
+### Offline and voice
+
+- **Installable app:** the page has a manifest and icons. `scripts/make-icons.js` draws the
+  icons with no libraries.
+- **Service worker** (`client/public/sw.js`):
+  - It tries the network first and uses saved copies only when offline.
+  - It saves only the app's files and the scoreboard (`GET /api/matches/<id>`). Offline, the
+    page shows the last scorecard with "Offline · last updated <time>".
+  - It never saves login, chat, predictions, Ask, the leaderboard or `/balls`.
+- **Voice Ask** uses the browser's Web Speech API. The Speak button appears only in browsers
+  that have it (Chrome, Edge and Safari; not Firefox). **Chrome sends the audio to Google's
+  servers** to turn it into text; we never receive or store audio, only the text question.
+
 ### Scoring rules
 
 | Event | Runs | Legal ball | Ball faced | Against bowler | Strike |
@@ -363,6 +465,36 @@ the free Render server (or its proxy) is the most likely place. We did not add a
 because it would delay the held balls of replaying fans even more. Instead we send less: only
 10 loops are kept, so a `since=0` replay is about 290 KB.
 
+## What breaks first at 100,000 fans
+
+Today the app runs on one free server (0.1 CPU, 512 MB), sized for about a hundred fans.
+
+1. **Memory and CPU on one server.** Each open WebSocket costs memory, and every ball is
+   written to every socket. 100,000 sockets won't fit in 512 MB, and 0.1 CPU can't write
+   40,000 messages a second.
+   - Fix: many servers behind a load balancer, each holding a share of the fans. The servers
+     already share balls (from the database) and chat (through NOTIFY), so this works; Redis
+     pub/sub would replace the 400 ms polling.
+2. **Bandwidth.** 100,000 fans × 480 bytes per ball, every 2.5 s, is about 19 MB a second.
+   Render's free 5 GB a month would last about 4 minutes (then the service is suspended).
+   - Fix: a paid plan or a CDN. Sending less also helps: compression, and short field names.
+3. **Chat grows much faster than balls.** A ball is one message to every fan. Chat is every
+   message to every fan, so the number of sends is messages × fans. 1,000 fans each chatting
+   once every 10 s is 100 messages a second × 100,000 fans = 10 million sends a second,
+   250 times the ball traffic. AI moderation (8 a minute) would also fall back to the
+   blocked-word check almost at once.
+   - Fix: chat rooms of a few hundred fans each, sending each room's messages together once a
+     second, and slow mode when busy.
+4. **Prediction rush.** Most fans predict just before an over starts, which means thousands
+   of inserts in a few seconds through a pool of 4 connections.
+   - Fix: a bigger pool, or a queue that saves them in groups. The leaderboard would read
+     precomputed ranks.
+5. **AI.** Free daily limits are about 90 calls per feature. Commentary already falls back to
+   templates and Ask to keywords, so the site keeps working without AI.
+
+None of these fixes is free, so they are not built. The free design instead keeps the site
+working and inside its limits for a demo-sized audience.
+
 ## Assumptions
 
 - Format: 5 overs per innings, 2 innings per loop, a ball about every 2.5 s with no pauses.
@@ -376,6 +508,10 @@ because it would delay the held balls of replaying fans even more. Instead we se
   fall on a free hit, and a free hit carries over a wide or no-ball. 5 bowlers bowl one over each.
 - `over` is 1-based (the first over is 1); the score shows overs as completed overs, e.g. `2.5`.
 - If the database is ever moved, the data and the `seq` value are copied so `seq` continues.
+- Ask the match needs no login (limited per IP). It answers only about the current loop's
+  bowled balls and the previous loop's result.
+- Chat needs a login. Moderation allows banter about teams and players; abuse of people is
+  blocked.
 
 ## Free-plan limits
 
@@ -384,4 +520,4 @@ because it would delay the held balls of replaying fans even more. Instead we se
 | Render web service | 750 h/month (one always-on service), 5 GB bandwidth, 0.1 CPU, 512 MB | No |
 | Supabase Postgres | 500 MB, 5 GB egress, no backups, pauses after 1 week of inactivity | Not stated |
 | UptimeRobot | 50 monitors, 5-minute checks | No |
-| Gemini / Groq | Per-model limits, checked in step 7 | No |
+| Groq (AI) | Per model, per minute and per day, e.g. 10 requests/min, 100/day, 8K tokens/min, 200K tokens/day for `qwen3.8-27b`; over the limit it answers 429 (no charge) | No |
