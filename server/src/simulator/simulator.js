@@ -4,6 +4,10 @@
 //   - Each innings is generated in advance and saved in planned_balls (private).
 //   - "Bowling" a ball = copying the next planned ball into balls (public).
 //   - Only the server holding the lease bowls (see store.acquireLease).
+//   - Handover: a newly started server asks the leader once to hand over. The leader sees the
+//     request in the reply to its next save, hands the lease over and goes back to waiting.
+//     The new server bowls the next ball on time. Backups: the SIGTERM release, and taking
+//     over after leaseTimeoutMs without a saved ball.
 //   - The leader keeps the current loop's balls and the upcoming planned balls in memory.
 //     It reads the database only when it takes the lead, or after an error.
 //   - Timer balls and admin "bowl" requests go through one queue, so they never run together.
@@ -33,11 +37,16 @@ export class Simulator {
     retryMs = 500, // wait after a failed ball before trying the same ball again
     leaseTimeoutMs = 10_000, // take over from a leader that saved no ball for this long
     acquireEveryMs = 1000, // how often a waiting server tries to take the lead
+    handoverPollMs = 200, // how often it tries while its handover request is waiting
+    handoverFreshMs = 30_000, // a handover request older than this is ignored
     speedResetMs = 120_000, // a faster speed set by the admin lasts this long
     keepRuns = 40, // loops of balls to keep
     log = console,
   }) {
-    Object.assign(this, { db, matchId, random, retryMs, leaseTimeoutMs, acquireEveryMs, speedResetMs, keepRuns, log });
+    Object.assign(this, {
+      db, matchId, random, retryMs, leaseTimeoutMs, acquireEveryMs, handoverPollMs, handoverFreshMs,
+      speedResetMs, keepRuns, log,
+    });
     this.baseMsPerBall = msPerBall;
     this.owner = randomUUID(); // this server's name in the lease table
     this.running = false; // true between start() and stop()
@@ -46,6 +55,9 @@ export class Simulator {
     this.queue = Promise.resolve(); // the one-at-a-time queue for bowling
     this.timer = null;
     this.speed = null; // { msPerBall, until } while an admin speed is active
+    this.startupDone = false; // the handover request happens once, at the first standby tick
+    this.handoverAskedAt = null; // Date.now() when our handover request was stored
+    this.acquired = null; // { dbNow, localMs } from the last time we took the lead
     this.onBall = null; // step 4: called with every new ball, after it is saved
     this.clearMemory();
   }
@@ -103,8 +115,25 @@ export class Simulator {
     if (!this.isLeader) this.log.info('Simulator: took the lead');
     this.isLeader = true;
     this.needsReload = true;
+    this.handoverAskedAt = null;
+    this.acquired = { dbNow: got.dbNow, localMs: Date.now() };
     await this.reload();
     return true;
+  }
+
+  // How long to wait before our first ball, so it comes msPerBall after the last saved ball.
+  // Both times are from the database clock. After a crash the last ball is old: bowl at once.
+  firstBallDelay() {
+    const lastBall = this.loopBalls.at(-1);
+    if (!lastBall || !this.acquired) return 0;
+    const sinceLastBall = this.acquired.dbNow - lastBall.bowledAt + (Date.now() - this.acquired.localMs);
+    return Math.max(0, this.msPerBall() - sinceLastBall);
+  }
+
+  // While our handover request is waiting, check often so we can bowl the next ball on time.
+  standbyDelay() {
+    const waiting = this.handoverAskedAt !== null && Date.now() - this.handoverAskedAt < this.handoverFreshMs;
+    return waiting ? this.handoverPollMs : this.acquireEveryMs;
   }
 
   scheduleStandby(delay) {
@@ -117,12 +146,21 @@ export class Simulator {
     let got = false;
     try {
       got = await this.tryAcquire();
+      // Only once, at startup: if another server leads, ask it to hand over. A server that has
+      // handed over (or started as leader) never asks again, so the lead can't bounce back and forth.
+      if (!got && !this.startupDone) {
+        if (await store.requestHandover(this.db, this.matchId, this.owner, this.handoverFreshMs)) {
+          this.handoverAskedAt = Date.now();
+          this.log.info('Simulator: asked the current leader to hand over');
+        }
+      }
     } catch (err) {
       this.log.error(`Simulator: could not take the lead: ${err.message}`);
     }
+    this.startupDone = true;
     if (!this.running) return;
-    if (got) this.scheduleBowl(0);
-    else this.scheduleStandby(this.acquireEveryMs);
+    if (got) this.scheduleBowl(this.firstBallDelay());
+    else this.scheduleStandby(this.standbyDelay());
   }
 
   loseLead() {
@@ -186,10 +224,17 @@ export class Simulator {
       const next = this.upcoming[0];
       if (next.ball_index === 0) await this.prepareInnings(next);
 
-      const saved = await store.saveBall(this.db, this.matchId, this.owner, next);
+      const { leased, saved, handoverTo } = await store.saveBall(
+        this.db, this.matchId, this.owner, next, this.handoverFreshMs
+      );
+      if (!leased) {
+        this.loseLead(); // another server owns the lease now: stop bowling
+        return null;
+      }
       if (!saved) {
-        // Nothing was inserted: not a new ball. Find out why.
-        await this.handleNotSaved();
+        // We still lead, but this ball was already saved (by an older copy of us, or a test).
+        // Not a new ball: reload to find the real next ball.
+        this.needsReload = true;
         return null;
       }
 
@@ -204,6 +249,7 @@ export class Simulator {
       if (this.oldestSeq === null) this.oldestSeq = ball.seq;
       this.view = null;
       this.onBall?.(ball);
+      if (handoverTo && handoverTo !== this.owner) await this.handOver(handoverTo);
       return ball;
     } catch (err) {
       this.log.error(`Simulator: ball failed, will retry the same ball: ${err.message}`);
@@ -212,14 +258,18 @@ export class Simulator {
     }
   }
 
-  async handleNotSaved() {
-    const owner = await store.loadLeaseOwner(this.db, this.matchId);
-    if (owner !== this.owner) {
-      this.loseLead();
-    } else {
-      // We still lead, so the ball was already saved (by an older copy of us, or a test).
-      // Reload to find the real next ball.
-      this.needsReload = true;
+  // A new server asked for the lead: give it the lease right after our ball, then wait.
+  // Errors are caught here: the ball is already saved, so it must still count as bowled.
+  async handOver(to) {
+    try {
+      if (await store.transferLease(this.db, this.matchId, this.owner, to)) {
+        this.log.info('Simulator: handed the lead to a newly started server');
+        this.isLeader = false;
+        this.needsReload = true;
+        this.clearMemory();
+      }
+    } catch (err) {
+      this.log.error(`Simulator: handover failed, keeping the lead: ${err.message}`);
     }
   }
 

@@ -96,6 +96,10 @@ with **no pauses** between overs, innings or loops, so there is always a ball wi
 - Only one server bowls: a lease row (`simulator_leases`) renewed with every saved ball, in the
   same statement as the insert. Another server takes over when no ball was saved for 10 s; a
   stale leader notices on its next save and stops. On SIGTERM the leader releases the lease.
+- Handover on deploy: a new server asks once, at startup (`handover_to` in the lease row). The
+  leader sees it in its next save's reply, hands the lease over and waits. The new server bowls
+  on time (last `bowled_at` + 2.5 s). Requests older than 30 s are ignored. Render's start
+  command is `node server/src/index.js` (not npm), so SIGTERM reaches Node.
 - The leader keeps the current loop's balls and upcoming planned balls in memory and builds the
   scoreboard from them. It reads the database only when it takes the lead or after an error.
   A server without the lease reads the database, with a 1-second scoreboard cache.

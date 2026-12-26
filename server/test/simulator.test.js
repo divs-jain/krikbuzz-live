@@ -201,24 +201,125 @@ test('a leader that stops saving balls is replaced, and stops itself if it wakes
   assert.deepEqual(rows.map((r) => r.ball_index), [0, 1, 2, 3, 4, 5, 6, 7]); // nothing twice
 });
 
-test('with timers running, a waiting server takes over by itself after the timeout', async () => {
+test('backup: a leader that freezes is replaced after the timeout, with timers running', async () => {
   const a = makeSim({ msPerBall: 30, leaseTimeoutMs: 300, acquireEveryMs: 50 });
-  const b = makeSim({ msPerBall: 30, leaseTimeoutMs: 300, acquireEveryMs: 50 });
+  const b = makeSim({ msPerBall: 30, leaseTimeoutMs: 300, acquireEveryMs: 50, handoverPollMs: 20 });
   a.start();
   await sleep(150);
-  b.start(); // waits: a has the lead
-  await sleep(200);
-  assert.equal(a.isLeader, true);
-  assert.equal(b.isLeader, false);
-
-  a.stopTimer(); // a "freezes" without releasing the lease
+  a.stopTimer(); // a "freezes" without releasing the lease, so it never sees a handover request
+  b.start(); // asks a to hand over; a never answers
   await sleep(700);
-  assert.equal(b.isLeader, true);
+  assert.equal(b.isLeader, true); // b took over through the timeout
 
   const rows = await savedBalls();
   const gaps = rows.slice(1).map((r, i) => r.bowled_at - rows[i].bowled_at);
   assert.ok(Math.max(...gaps) < 300 + 300, `longest gap ${Math.max(...gaps)} ms`); // timeout + one retry
   assert.deepEqual(rows.map((r) => r.ball_index), rows.map((_, i) => i)); // nothing twice, no gap
+});
+
+// ── Handover: a newly started server asks the leader to hand over ─────────────
+
+function gapsOf(rows) {
+  return rows.slice(1).map((r, i) => r.bowled_at - rows[i].bowled_at);
+}
+function assertNoMissingOrDuplicate(rows) {
+  const keys = rows.map((r) => `${r.run_no}/${r.innings}/${r.ball_index}`);
+  assert.equal(new Set(keys).size, keys.length, 'a ball was saved twice');
+  for (let i = 1; i < rows.length; i++) {
+    const p = rows[i - 1];
+    const r = rows[i];
+    const next = r.ball_index === p.ball_index + 1 && r.innings === p.innings && r.run_no === p.run_no;
+    const newInnings = r.ball_index === 0 && (r.innings === 2 ? p.innings === 1 : r.run_no === p.run_no + 1);
+    assert.ok(next || newInnings, `ball missing between ${keys[i - 1]} and ${keys[i]}`);
+  }
+}
+
+test('handover at the real 2.5 s speed: no gap over 3 s, nothing missing or twice', async () => {
+  const a = makeSim();
+  const b = makeSim();
+  a.start();
+  await sleep(3000); // a leads and has bowled a couple of balls
+  b.start(); // a new server starts, as in a Render deploy
+  await sleep(6000);
+
+  assert.equal(b.isLeader, true);
+  assert.equal(a.isLeader, false); // a went back to waiting
+  const rows = await savedBalls();
+  assert.ok(rows.length >= 3);
+  const gaps = gapsOf(rows);
+  assert.ok(Math.max(...gaps) <= 3000, `longest gap ${Math.max(...gaps)} ms`);
+  assert.ok(Math.min(...gaps) >= 2000, `shortest gap ${Math.min(...gaps)} ms`); // on time, not early
+  assertNoMissingOrDuplicate(rows);
+});
+
+test('handover with fast timers: every gap close to the interval', async () => {
+  const fast = { msPerBall: 100, handoverPollMs: 10 };
+  const a = makeSim(fast);
+  const b = makeSim(fast);
+  a.start();
+  await sleep(400);
+  b.start();
+  await sleep(600);
+
+  assert.equal(b.isLeader, true);
+  const rows = await savedBalls();
+  const gaps = gapsOf(rows);
+  assert.ok(Math.max(...gaps) < 160, `longest gap ${Math.max(...gaps)} ms`);
+  assertNoMissingOrDuplicate(rows);
+});
+
+test('the lead never bounces back: the old leader does not ask again', async () => {
+  const fast = { msPerBall: 50, handoverPollMs: 10, acquireEveryMs: 20 };
+  const a = makeSim(fast);
+  const b = makeSim(fast);
+  a.start();
+  await sleep(200);
+  b.start();
+  await sleep(1500); // plenty of time for a to ask back, if it wrongly did
+
+  assert.equal(b.isLeader, true);
+  assert.equal(a.isLeader, false);
+  const lease = await pool.query('SELECT owner, handover_to FROM simulator_leases');
+  assert.deepEqual(lease.rows, [{ owner: b.owner, handover_to: null }]);
+  assertNoMissingOrDuplicate(await savedBalls());
+});
+
+test('a stale handover request (older than 30 s) is ignored', async () => {
+  const a = makeSim();
+  await a.tryAcquire();
+  await bowl(a, 2);
+  await pool.query(
+    "UPDATE simulator_leases SET handover_to = 'gone-server', handover_requested_at = now() - interval '31 seconds'"
+  );
+  await bowl(a, 2);
+  assert.equal(a.isLeader, true); // did not hand over to a server that asked long ago
+  const lease = await pool.query('SELECT owner FROM simulator_leases');
+  assert.equal(lease.rows[0].owner, a.owner);
+});
+
+test('if the new leader dies right after the handover, the old one takes back over', async () => {
+  const options = { msPerBall: 50, leaseTimeoutMs: 300, acquireEveryMs: 50, handoverPollMs: 10 };
+  const a = makeSim(options);
+  const b = makeSim(options);
+  a.start();
+  await sleep(200);
+  b.start();
+  await sleep(300);
+  assert.equal(b.isLeader, true);
+
+  b.stopTimer(); // b dies without releasing
+  await sleep(800);
+  assert.equal(a.isLeader, true); // a took back over through the timeout
+  assertNoMissingOrDuplicate(await savedBalls());
+});
+
+test('a server that starts when nobody leads takes the lead directly, without asking', async () => {
+  const a = makeSim({ msPerBall: 50 });
+  a.start();
+  await sleep(200);
+  assert.equal(a.isLeader, true);
+  const lease = await pool.query('SELECT handover_to FROM simulator_leases');
+  assert.equal(lease.rows[0].handover_to, null);
 });
 
 test('a whole loop: innings 1, the chase, then the next loop, with no pause', async () => {

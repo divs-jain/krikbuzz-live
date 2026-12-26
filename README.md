@@ -86,7 +86,8 @@ No tables need to be created by hand: the server runs the migrations every time 
 2. In Render: **New → Web Service**, pick the repo, plan **Free**, region **Singapore**.
 3. Build command: `npm install --include=dev && npm run build`
    (`--include=dev` makes sure Vite is installed even when Render sets production mode.)
-4. Start command: `npm start`
+4. Start command: `node server/src/index.js`
+   (Node directly, not through npm, so Render's SIGTERM reaches our shutdown code.)
 5. Environment variables: `DATABASE_URL` (from Supabase) and `DATABASE_SSL=true`.
    Render sets `PORT` itself.
 6. Never add a payment method. Without one, going over a free limit suspends the service
@@ -173,8 +174,14 @@ stored:
 - **One simulator only:** a lease row in `simulator_leases`. The leader renews it in the same
   SQL statement that saves each ball, and the ball is inserted only if the renewal succeeded.
   Another server takes over when no ball has been saved for 10 s. A stale leader that wakes up
-  finds its save inserts nothing, sees another owner, and stops. On SIGTERM (Render deploys)
-  the leader releases the lease, so the new server takes over within about a second.
+  finds its save inserts nothing, sees another owner, and stops.
+- **Handover on deploy:** a newly started server asks once, at startup, to take over: it writes
+  itself into `handover_to` in the lease row. The leader sees the request in the reply to its
+  next ball save, gives the lease to the new server and goes back to waiting. The new server
+  bowls its first ball 2.5 s after the leader's last ball (both times from the database clock).
+  A server asks only once, so the lead can't bounce back and forth, and requests older than
+  30 s are ignored. Backups: the leader also releases the lease on SIGTERM, and the 10-second
+  takeover still works if both fail.
 - **Memory:** the leader keeps the current loop's balls and the upcoming plan in memory and
   answers the scoreboard and recent `/balls` from it. It reads the database only when it takes
   the lead or after an error. A server without the lease reads the database, with a 1-second

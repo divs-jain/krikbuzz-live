@@ -34,17 +34,49 @@ export async function loadMatches(db) {
 
 // Takes the lease if nobody has it, if we already have it, or if the owner has not
 // renewed it for timeoutMs (no ball saved). Uses the database clock, so the servers'
-// own clocks don't matter. Returns true if we hold the lease now.
+// own clocks don't matter. When the owner changes, any handover request is cleared.
+// Returns { dbNow } (the database's time) if we hold the lease now, otherwise null.
 export async function acquireLease(db, matchId, owner, timeoutMs) {
   const result = await db.query(
     `INSERT INTO simulator_leases (match_id, owner, renewed_at)
      VALUES ($1, $2, now())
      ON CONFLICT (match_id) DO UPDATE
-       SET owner = EXCLUDED.owner, renewed_at = now()
+       SET owner = EXCLUDED.owner,
+           renewed_at = now(),
+           handover_to = CASE WHEN simulator_leases.owner = EXCLUDED.owner
+                              THEN simulator_leases.handover_to END,
+           handover_requested_at = CASE WHEN simulator_leases.owner = EXCLUDED.owner
+                                        THEN simulator_leases.handover_requested_at END
        WHERE simulator_leases.owner = EXCLUDED.owner
           OR simulator_leases.renewed_at < now() - make_interval(secs => $3)
-     RETURNING owner`,
+     RETURNING now() AS db_now`,
     [matchId, owner, timeoutMs / 1000]
+  );
+  return result.rows[0] ? { dbNow: result.rows[0].db_now } : null;
+}
+
+// A newly started server asks the current leader to hand over. Only one request can wait at
+// a time; a request older than freshMs can be replaced. Returns true if our request is stored.
+export async function requestHandover(db, matchId, requester, freshMs) {
+  const result = await db.query(
+    `UPDATE simulator_leases
+     SET handover_to = $2, handover_requested_at = now()
+     WHERE match_id = $1 AND owner <> $2
+       AND (handover_to IS NULL OR handover_requested_at < now() - make_interval(secs => $3))
+     RETURNING 1`,
+    [matchId, requester, freshMs / 1000]
+  );
+  return result.rows.length === 1;
+}
+
+// The leader gives the lease to the server that asked. Returns true if it was handed over.
+export async function transferLease(db, matchId, owner, to) {
+  const result = await db.query(
+    `UPDATE simulator_leases
+     SET owner = $3, renewed_at = now(), handover_to = NULL, handover_requested_at = NULL
+     WHERE match_id = $1 AND owner = $2 AND handover_to = $3
+     RETURNING 1`,
+    [matchId, owner, to]
   );
   return result.rows.length === 1;
 }
@@ -57,33 +89,47 @@ export async function releaseLease(db, matchId, owner) {
   );
 }
 
-export async function loadLeaseOwner(db, matchId) {
-  const result = await db.query('SELECT owner FROM simulator_leases WHERE match_id = $1', [matchId]);
-  return result.rows[0]?.owner ?? null;
+export async function loadLease(db, matchId) {
+  const result = await db.query('SELECT * FROM simulator_leases WHERE match_id = $1', [matchId]);
+  return result.rows[0] ?? null;
 }
 
 // ── Saving ─────────────────────────────────────────────────────────────────
 
 // Saves one planned ball as bowled, in ONE statement:
 //   1. renew the lease, but only if we still own it;
-//   2. insert the ball, but only if step 1 renewed a row, and only if it isn't saved yet.
-// Returns { seq, bowled_at }, or null if nothing was inserted (we lost the lease,
-// or the ball was already saved).
-export async function saveBall(db, matchId, owner, row) {
-  const params = COLUMNS.map(([, type], i) => `$${i + 3}::${type}`).join(', ');
+//   2. insert the ball, but only if step 1 renewed a row, and only if it isn't saved yet;
+//   3. report any fresh handover request (younger than freshMs).
+// Returns { leased, saved, handoverTo }:
+//   leased: false  -> we no longer own the lease (nothing was inserted)
+//   saved: null    -> we own the lease, but the ball was already saved (not a new ball)
+//   saved: { seq, bowled_at } -> the new ball
+export async function saveBall(db, matchId, owner, row, freshMs) {
+  const params = COLUMNS.map(([, type], i) => `$${i + 4}::${type}`).join(', ');
   const result = await db.query(
     `WITH lease AS (
        UPDATE simulator_leases SET renewed_at = now()
        WHERE match_id = $1 AND owner = $2
-       RETURNING match_id
+       RETURNING CASE WHEN handover_requested_at > now() - make_interval(secs => $3)
+                      THEN handover_to END AS handover_to
+     ),
+     inserted AS (
+       INSERT INTO balls (${COLUMN_NAMES})
+       SELECT ${params} FROM lease
+       ON CONFLICT (match_id, run_no, innings, ball_index) DO NOTHING
+       RETURNING seq, bowled_at
      )
-     INSERT INTO balls (${COLUMN_NAMES})
-     SELECT ${params} FROM lease
-     ON CONFLICT (match_id, run_no, innings, ball_index) DO NOTHING
-     RETURNING seq, bowled_at`,
-    [matchId, owner, ...values(row)]
+     SELECT inserted.seq, inserted.bowled_at, lease.handover_to
+     FROM lease LEFT JOIN inserted ON true`,
+    [matchId, owner, freshMs / 1000, ...values(row)]
   );
-  return result.rows[0] ?? null;
+  const r = result.rows[0];
+  if (!r) return { leased: false, saved: null, handoverTo: null };
+  return {
+    leased: true,
+    saved: r.seq === null ? null : { seq: r.seq, bowled_at: r.bowled_at },
+    handoverTo: r.handover_to,
+  };
 }
 
 // Saves a whole planned innings. Returns how many rows were new.
