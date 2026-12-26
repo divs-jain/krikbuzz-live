@@ -314,8 +314,11 @@ DELETE FROM users WHERE email LIKE 'live-test-%@example.com';
 1. Login (401).
 2. At most 5 messages per user in 10 seconds (429 with `Retry-After`).
 3. Length 1–300 after trimming (400).
-4. **Blocked-word check** (422). Our own list of English and Hindi/Hinglish abuse
-   (`server/src/chat/blockedWords.js`) runs first, so obvious abuse never spends an AI call.
+4. **Blocked-word check** (422). Our own list of English and Hindi/Hinglish abuse, in Latin
+   and in Hindi script (`server/src/chat/blockedWords.js`), runs first, so obvious abuse never
+   spends an AI call. Whole words only. Letters typed one by one ("f u c k", "c h u t i y a")
+   are joined back into a word; ordinary words are never joined, so "we are tardy today" and
+   "swan kerala fans" are not blocked.
 5. **AI moderation** (422 if abusive). `gpt-oss-20b` is tried first, then
    `gpt-oss-safeguard-20b`, in at most 2.3 s in all. If both are down or their daily limit is
    used up, the blocked-word result alone decides.
@@ -392,9 +395,12 @@ about 3,600 tokens, so about 50 innings a day get AI commentary.
 20 a minute per IP.
 
 1. Questions about the future ("who will win", "next ball", "predict") are refused at once.
-2. One AI call only **picks** one of 12 fixed functions and its arguments: score, top scorer,
+2. One AI call only **picks** one of 15 fixed functions and its arguments: score, top scorer,
    best bowler, a batter, a bowler, extras, boundaries, run rate, chase, last wicket, last over,
-   previous result. The question is sent as untrusted data.
+   previous result, who is batting and bowling now, wickets fallen, most fours or sixes. The
+   question is sent as untrusted data. A question about a player who is not in this match
+   ("How many runs did Virat Kohli score?") gets "I don't have data on that player in this
+   match." from our code, without an AI call.
 3. Our code checks the pick: a known function, a real innings, a player who has appeared.
 4. Our code computes the answer from **bowled balls of the current loop** (never planned
    ones) and writes the sentence. It also checks that every number in the answer is one it
@@ -414,6 +420,9 @@ statistic.
   - It saves only the app's files and the scoreboard (`GET /api/matches/<id>`). Offline, the
     page shows the last scorecard with "Offline · last updated <time>".
   - It never saves login, chat, predictions, Ask, the leaderboard or `/balls`.
+  - When it installs, it saves the page, its JS and CSS, the font and the scoreboard at once,
+    so the site works offline after one visit. A new version deletes the old saved files, and
+    the page is always fetched from the network first, so a new design shows after an update.
 - **Voice Ask** uses the browser's Web Speech API. The Speak button appears only in browsers
   that have it (Chrome, Edge and Safari; not Firefox). **Chrome sends the audio to Google's
   servers** to turn it into text; we never receive or store audio, only the text question.
