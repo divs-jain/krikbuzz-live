@@ -8,6 +8,68 @@ A real-time cricket match centre with AI. Our own simulator drives an always-liv
 
 Everything runs on free plans (see [Free-plan limits](#free-plan-limits)).
 
+How it fits together, with diagrams: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+
+## Test logins (public demo accounts)
+
+These accounts are public on purpose, for trying the app. Don't reuse these passwords anywhere.
+
+| Role | Email | Password |
+|---|---|---|
+| fan | `demo.fan@example.com` | `<FAN PASSWORD>` |
+| admin | `demo.admin@example.com` | `<ADMIN PASSWORD>` |
+
+## Feature status
+
+| Feature | Status | Proof |
+|---|---|---|
+| M1 Auth and roles | Done | scrypt hashes, a 7-day token with only the user id, role read from the database on every request; live: `POST /api/matches/demo/simulate` gives 401 to a guest and 403 to a fan (`server/test/auth.test.js`) |
+| M2 Live feed | Done | every ball saved with an increasing integer `seq`; overs count legal balls only; 20 runs from 17 legal balls is 2.5 overs and a run rate of 7.06 (`server/test/scoring.test.js`) |
+| M3 Realtime | Done, except during a deploy | live, 50 fans: 9,552 balls delivered, 0 missing, 0 repeated, p99 154 ms; reconnects with `since=<last seq>` get every missed ball in order. During a deploy, fans on the old server wait about 9 s once ([measured](#latest-deploy-measurement)) |
+| M4 Predictions | Done | live: the over being bowled and a second prediction both give 409; an over of 11 runs gave 10 points for `11+`, 3 for `6-10`, 0 for `0-5`; the leaderboard is pushed after each scored over |
+| M5 Fan chat | Done | live: the 6th message in 10 s gives 429; blocked words give 422; 2 abusive messages without blocked words got 422 from AI moderation |
+| M6a AI commentary | Partly | a line for every ball, sent after the ball so it never waits; AI lines for at most 90 innings a day (our limit under Groq's free plan; after half of it, every third innings), **templates** after that or when the AI is slow or down |
+| M6b Ask the match | Done | 15 fixed functions; our code computes every number and checks it; unknown players and the future are refused; live: 3 questions answered correctly |
+| M7 Product quality | Done | loading, empty and error states; keyboard and screen-reader basics; live Lighthouse: accessibility 100 on mobile and desktop, mobile layout shift 0.03 |
+| G1 Redis across 2 servers | **Not done** | no Redis code. During a deploy two servers share balls through Postgres and chat through Postgres `LISTEN/NOTIFY` |
+| G2 Innings summary with 3 highlights | Done | at the end of each innings our code writes the facts and the AI only picks 3 of them by number (our code picks them when the AI is unavailable) (`server/test/ai.test.js`) |
+| Bonus: push notifications for wickets | **Not done** | no notification code |
+| Bonus: offline scorecard (PWA) | Done | live: after one visit, a new page with no network showed the last score with "Offline · 01:10" (the time it was saved) |
+| Bonus: voice "Ask the match" | Done | a Speak button using the browser's Web Speech API (Chrome, Edge, Safari; not Firefox). Not part of the automated tests |
+
+## AI usage log
+
+AI tools used:
+
+- **Claude** (chat): planning and review.
+- **Claude Code**: wrote the code, tests and docs, one step at a time; each commit carries a
+  `Co-Authored-By: Claude` line.
+- **Groq** (free plan), inside the app: commentary (`openai/gpt-oss-120b`), choosing the Ask
+  function (`qwen/qwen3.8-27b`) and chat moderation (`openai/gpt-oss-20b`, backup
+  `openai/gpt-oss-safeguard-20b`). Automated tests use a fake AI, never Groq.
+
+What I decided and checked myself: the stack, free hosting with no card, the rules in
+`CLAUDE.md` (seq never resets, save before send, the lease, the AI never calculates), the
+build order, approving each step before the next, the light design, and the bug lists. I wrote
+`requireAdmin` myself; Claude Code only reviewed it.
+
+| Date | What the AI did | Mistakes found and fixed |
+|---|---|---|
+| 24 Dec | Step 1: folders, health route, migrations, Render and Supabase setup | |
+| 25 Dec | Step 2: auth and roles | |
+| 26 Dec | Steps 3–5: simulator and scoring with unit tests, the handover on deploy (tested with real deploys), WebSocket replay with a 50-fan load test, predictions | A `since=0` replay of 40 loops delayed one live ball by 1.2 s: we keep 10 loops instead |
+| 26 Dec | Chat, AI commentary, innings summaries, Ask, mobile UI, offline app, voice Ask, contract tests. Stricter rules for Groq's commentary lines: no numbers, no pronouns, no "Bowler to Batter" openings, no repeated starts, lively words only when the facts support them | The first templates (written by AI during development) mentioned details our data doesn't have (covers, the rope, the keeper): our code now rejects such words in every line. A template said "1 balls". Claude Code used an emoji as an icon, against my rule |
+| 26 Dec | Two UI designs | I rejected the first (dark navy, too heavy) and approved the light one |
+| 27 Dec | Fixed 8 bugs from a review, each with a test, then tested the live site against `PROBLEM.md` | After a handover, the old server stopped sending balls to most of its fans and refused new ones (`simulator.match` was null); the first replay after a restart was slow; offline needed two visits; Ask had no answer for unknown players; blocked words missed spaced letters and Hindi script and blocked "we are tardy today"; a null character gave 500; tests failed on an empty database; templates claimed things that can be false ("gets off strike" on the last ball of an over) |
+| 27 Dec | `restarting` message before a close, no layout shift while loading, a flaky chat test, a measured deploy | The live test found that Render does not pass on our close messages, and that fans on the old server get no balls for about 9 s during a deploy. The fix works locally, but the measurement showed it does not help on Render: written down below, not hidden |
+
+## Latest deploy measurement
+
+27 Dec 2026, 50 browser-like fans on the old server during a deploy: 0 balls lost or
+repeated, bowling never paused (longest gap 2,673 ms), and each fan waited 8.1–9.4 s
+(median 9.0 s) once for a ball, until the browser's 10-second silence rule reconnected it.
+Details: [Fans on the old server during a deploy](#fans-on-the-old-server-during-a-deploy-27-dec-2026).
+
 ## Project layout
 
 ```
@@ -65,7 +127,7 @@ npm run loadtest -- --url https://krikbuzz-live-l6wm.onrender.com --minutes 5   
 ```
 
 Each fan reconnects like the browser does (after code 1012 or a lost connection, with its last
-seq). At the end the script asks `GET /balls` for the true list and reports, per fan, missing,
+seq). At the end the script asks `GET /api/matches/:id/balls?since=<seq>` for the true list and reports, per fan, missing,
 repeated and out-of-order balls, plus delivery times (p50, p99, max, how many over 1 s) and the
 spread between fans. It exits with an error if anything is wrong.
 
@@ -205,7 +267,7 @@ stored:
   30 s are ignored. Backups: the leader also releases the lease on SIGTERM, and the 10-second
   takeover still works if both fail.
 - **Memory:** the leader keeps every stored ball (the last 10 loops, about 290 KB) and the
-  upcoming plan in memory, and answers the scoreboard, `/balls` and WebSocket replays from it.
+  upcoming plan in memory, and answers the scoreboard, `GET /api/matches/:id/balls?since=<seq>` and WebSocket replays from it.
   It loads all balls once when it takes the lead; after an error it reads only the newer ones.
   Old loops are removed from memory when they are deleted from the database. A server without
   the lease reads the database, with a 1-second scoreboard cache.
@@ -225,17 +287,18 @@ There is no pause: the demo must always bowl at least every 3 seconds. Errors: 4
 
 ### Realtime (WebSocket)
 
-`/ws?matchId=demo&since=<seq>` shares the HTTP server and port. Messages are JSON:
+`/ws?matchId=<id>&since=<seq>` (the match id is `demo`) shares the HTTP server and port. Messages are JSON:
 
 | Message | When |
 |---|---|
 | `{"type":"hello","matchId","lastSeq","oldestSeq","runNo","gap"}` | first, once per connection |
-| `{"type":"ball","seq",...}` | each missed ball, then each new ball (same fields as `GET /balls`) |
+| `{"type":"ball","seq",...}` | each missed ball, then each new ball (same fields as `GET /api/matches/:id/balls?since=<seq>`) |
 | `{"type":"commentary","seq","text","source"}` | right after each ball (`source`: `ai` or `template`) |
 | `{"type":"summary","runNo","innings","text","highlights","source"}` | after the last ball of an innings |
 | `{"type":"leaderboard","top"}` | after hello, and 1 s after an over that changed the top 20 |
 | `{"type":"chat","id","name","text","createdAt"}` | each new chat message |
-| `{"type":"error","error"}` | before closing with 4400 (bad `since`) or 4404 (unknown match) |
+| `{"type":"error","error"}` | before closing with 4400 (bad `since`) or 4404 (unknown match); the browser stops retrying |
+| `{"type":"restarting"}` | before closing with 1012 when the server shuts down; the browser reconnects 0.2–1 s later |
 
 `since` missing = new balls only. `since` ahead of the server = new balls only, and
 `hello.lastSeq` is lower than the fan's seq, so the browser reloads. `gap: true` = some balls
@@ -259,12 +322,14 @@ fans get each ball within about 0.5 s. During a handover, each hub simply switch
 Other rules: a live fan with more than 1 MB waiting is closed (its browser reconnects with its
 last seq). A ping every 30 s; a connection that missed the last pong is closed. Fans never
 need to send us anything, so incoming messages over 1 KB close the connection (code 1009).
-On shutdown every fan gets code 1012 ("service restart") and reconnects to the new server.
+On shutdown every fan first gets `{"type":"restarting"}`, then code 1012 ("service restart"),
+and reconnects to the new server. (On Render neither arrives: see the deploy measurement.)
 
 Browser (`client/src/useMatchFeed.js`): reconnects after a random wait up to 1, 2, 4 … 30 s
 (the randomness spreads out many fans who lost the same server). No message for 10 s means
 the connection is lost (also checked when a hidden tab becomes visible again). The `online`
-event reconnects at once. The page shows **Live**, **Reconnecting…** or an error.
+event reconnects at once. `restarting` reconnects after 0.2–1 s without waiting for the
+close; `error` (or close code 4400 or 4404) stops retrying. The page shows **Live**, **Reconnecting…** or an error.
 
 ### Predictions and leaderboard
 
@@ -328,7 +393,7 @@ How a message reaches fans on every server: the insert statement also runs
 `pg_notify('chat', ...)`. Every server keeps one database connection that runs `LISTEN chat`,
 and its hub sends each message to its live fans. If that connection drops, it reconnects and
 catches up from the last message id it saw. Only the newest 500 messages are kept.
-`GET /chat` returns the last 50. The page loads them again after every reconnect, because
+`GET /api/matches/:id/chat` returns the last 50. The page loads them again after every reconnect, because
 messages sent while a fan was away are not replayed.
 
 Failed logins are limited too: 5 per 15 minutes for each email and IP **together**. Many fans
@@ -391,7 +456,7 @@ Automated tests use a fake AI (`server/test/fakeAi.js`) and never call Groq.
 Measured with one real call (before the missing-detail rule): 31 of 31 lines passed the check. The call took 1.9 s and used
 about 3,600 tokens, so about 50 innings a day get AI commentary.
 
-**Ask the match** (`server/src/ai/ask.js`), `POST /ask {question}` → `{answer}`. No login,
+**Ask the match** (`server/src/ai/ask.js`), `POST /api/matches/:id/ask {question}` → `{ "answer": "..." }`. No login,
 20 a minute per IP.
 
 1. Questions about the future ("who will win", "next ball", "predict") are refused at once.
@@ -418,8 +483,8 @@ statistic.
 - **Service worker** (`client/public/sw.js`):
   - It tries the network first and uses saved copies only when offline.
   - It saves only the app's files and the scoreboard (`GET /api/matches/<id>`). Offline, the
-    page shows the last scorecard with "Offline · last updated <time>".
-  - It never saves login, chat, predictions, Ask, the leaderboard or `/balls`.
+    page shows the last scorecard with "Offline · 01:10", the time it was saved.
+  - It never saves login, chat, predictions, Ask, the leaderboard or `GET /api/matches/:id/balls?since=<seq>`.
   - When it installs, it saves the page, its JS and CSS, the font and the scoreboard at once,
     so the site works offline after one visit. A new version deletes the old saved files, and
     the page is always fetched from the network first, so a new design shows after an update.
@@ -450,7 +515,7 @@ Supabase egress (database → server), one fan tab open nonstop for 30 days:
 | Saving a ball (one statement, reply about 170 bytes) | 34,560 balls a day | about 180 MB |
 | Planning an innings (about 1,080 a day) and deleting old loops (about 540 a day) | under 300 bytes each | about 7 MB |
 | Loading all stored balls when taking the lead (about 290 KB, say 10 a day) | | about 90 MB |
-| Scoreboard, `/balls` and WebSocket replays | answered from the leader's memory | 0 |
+| Scoreboard, `GET /api/matches/:id/balls?since=<seq>` and WebSocket replays | answered from the leader's memory | 0 |
 | A server without the lease (only during a handover, or with 2 servers) | empty replies every 400 ms | small |
 | Predictions: open-overs check and leaderboard version after each over (about 0.3 KB) | 5,400 overs a day | about 50 MB |
 | Predictions: placing, scoring, `mine` and top-20 reads (about 1.5 KB each) | 10 fans predicting 2 h a day | about 0.2 GB |
