@@ -8,7 +8,11 @@ A real-time cricket match centre with AI. Our own simulator drives an always-liv
 
 Everything runs on free plans (see [Free-plan limits](#free-plan-limits)).
 
-How it fits together, with diagrams: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+## Screenshots
+
+| Laptop | Phone |
+|---|---|
+| <img src="docs/screenshot-laptop.png" alt="Laptop: live score, ball-by-ball feed with an innings summary, and Ask the match" width="560"> | <img src="docs/screenshot-phone.png" alt="Phone: live score, batters and bowler, ball-by-ball feed and the bottom bar" width="220"> |
 
 ## Test logins (public demo accounts)
 
@@ -23,52 +27,24 @@ These accounts are public on purpose, for trying the app. Don't reuse these pass
 
 | Feature | Status | Proof |
 |---|---|---|
-| M1 Auth and roles | Done | scrypt hashes, a 7-day token with only the user id, role read from the database on every request; live: `POST /api/matches/demo/simulate` gives 401 to a guest and 403 to a fan (`server/test/auth.test.js`) |
+| M1 Auth and roles | Done | scrypt hashes, a 7-day token with only the user id, role read from the database on every request; live: `POST /api/matches/:id/simulate` (id `demo`) gives 401 to a guest and 403 to a fan (`server/test/auth.test.js`) |
 | M2 Live feed | Done | every ball saved with an increasing integer `seq`; overs count legal balls only; 20 runs from 17 legal balls is 2.5 overs and a run rate of 7.06 (`server/test/scoring.test.js`) |
 | M3 Realtime | Done, except during a deploy | live, 50 fans: 9,552 balls delivered, 0 missing, 0 repeated, p99 154 ms; reconnects with `since=<last seq>` get every missed ball in order. During a deploy, fans on the old server wait about 9 s once ([measured](#latest-deploy-measurement)) |
 | M4 Predictions | Done | live: the over being bowled and a second prediction both give 409; an over of 11 runs gave 10 points for `11+`, 3 for `6-10`, 0 for `0-5`; the leaderboard is pushed after each scored over |
 | M5 Fan chat | Done | live: the 6th message in 10 s gives 429; blocked words give 422; 2 abusive messages without blocked words got 422 from AI moderation |
-| M6a AI commentary | Partly | a line for every ball, sent after the ball so it never waits; AI lines for at most 90 innings a day (our limit under Groq's free plan; after half of it, every third innings), **templates** after that or when the AI is slow or down |
+| M6a AI commentary | Partly | a line for every ball, sent after the ball so it never waits; AI lines for about **50 innings a day**: each call uses about 3,600 tokens, so the daily token limit (180,000) runs out before the 90-call limit. **Templates** after that, or when the AI is slow or down |
 | M6b Ask the match | Done | 15 fixed functions; our code computes every number and checks it; unknown players and the future are refused; live: 3 questions answered correctly |
 | M7 Product quality | Done | loading, empty and error states; keyboard and screen-reader basics; live Lighthouse: accessibility 100 on mobile and desktop, mobile layout shift 0.03 |
 | G1 Redis across 2 servers | **Not done** | no Redis code. During a deploy two servers share balls through Postgres and chat through Postgres `LISTEN/NOTIFY` |
 | G2 Innings summary with 3 highlights | Done | at the end of each innings our code writes the facts and the AI only picks 3 of them by number (our code picks them when the AI is unavailable) (`server/test/ai.test.js`) |
 | Bonus: push notifications for wickets | **Not done** | no notification code |
 | Bonus: offline scorecard (PWA) | Done | live: after one visit, a new page with no network showed the last score with "Offline · 01:10" (the time it was saved) |
-| Bonus: voice "Ask the match" | Done | a Speak button using the browser's Web Speech API (Chrome, Edge, Safari; not Firefox). Not part of the automated tests |
+| Bonus: voice "Ask the match" | Built, not yet tested on a real phone | a Speak button using the browser's Web Speech API (Chrome, Edge, Safari; not Firefox) |
 
-## AI usage log
+## Architecture
 
-AI tools used:
-
-- **Claude** (chat): planning and review.
-- **Claude Code**: wrote the code, tests and docs, one step at a time; each commit carries a
-  `Co-Authored-By: Claude` line.
-- **Groq** (free plan), inside the app: commentary (`openai/gpt-oss-120b`), choosing the Ask
-  function (`qwen/qwen3.8-27b`) and chat moderation (`openai/gpt-oss-20b`, backup
-  `openai/gpt-oss-safeguard-20b`). Automated tests use a fake AI, never Groq.
-
-What I decided and checked myself: the stack, free hosting with no card, the rules in
-`CLAUDE.md` (seq never resets, save before send, the lease, the AI never calculates), the
-build order, approving each step before the next, the light design, and the bug lists. I wrote
-`requireAdmin` myself; Claude Code only reviewed it.
-
-| Date | What the AI did | Mistakes found and fixed |
-|---|---|---|
-| 24 Dec | Step 1: folders, health route, migrations, Render and Supabase setup | |
-| 25 Dec | Step 2: auth and roles | |
-| 26 Dec | Steps 3–5: simulator and scoring with unit tests, the handover on deploy (tested with real deploys), WebSocket replay with a 50-fan load test, predictions | A `since=0` replay of 40 loops delayed one live ball by 1.2 s: we keep 10 loops instead |
-| 26 Dec | Chat, AI commentary, innings summaries, Ask, mobile UI, offline app, voice Ask, contract tests. Stricter rules for Groq's commentary lines: no numbers, no pronouns, no "Bowler to Batter" openings, no repeated starts, lively words only when the facts support them | The first templates (written by AI during development) mentioned details our data doesn't have (covers, the rope, the keeper): our code now rejects such words in every line. A template said "1 balls". Claude Code used an emoji as an icon, against my rule |
-| 26 Dec | Two UI designs | I rejected the first (dark navy, too heavy) and approved the light one |
-| 27 Dec | Fixed 8 bugs from a review, each with a test, then tested the live site against `PROBLEM.md` | After a handover, the old server stopped sending balls to most of its fans and refused new ones (`simulator.match` was null); the first replay after a restart was slow; offline needed two visits; Ask had no answer for unknown players; blocked words missed spaced letters and Hindi script and blocked "we are tardy today"; a null character gave 500; tests failed on an empty database; templates claimed things that can be false ("gets off strike" on the last ball of an over) |
-| 27 Dec | `restarting` message before a close, no layout shift while loading, a flaky chat test, a measured deploy | The live test found that Render does not pass on our close messages, and that fans on the old server get no balls for about 9 s during a deploy. The fix works locally, but the measurement showed it does not help on Render: written down below, not hidden |
-
-## Latest deploy measurement
-
-27 Dec 2026, 50 browser-like fans on the old server during a deploy: 0 balls lost or
-repeated, bowling never paused (longest gap 2,673 ms), and each fan waited 8.1–9.4 s
-(median 9.0 s) once for a ball, until the browser's 10-second silence rule reconnected it.
-Details: [Fans on the old server during a deploy](#fans-on-the-old-server-during-a-deploy-27-dec-2026).
+How the parts fit together, with diagrams of the system, one ball, a reconnect and the
+data model, and a table of trade-offs: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
 ## Project layout
 
@@ -214,7 +190,7 @@ stored:
 
 - Only balls from the **last 10 match loops** are kept (about 590 balls, 25 minutes of play,
   290 KB as JSON). Older ones are deleted, from the database and from memory. Why so few: a
-  replay must be fast on a small server. See [Live test results](#live-test-results).
+  replay must be fast on a small server. See [Load tests](#load-tests).
 - `seq` comes from a database sequence and **never resets**, even after deletion.
 - Users and prediction points are never deleted.
 - The web app loads the scoreboard (with this loop's balls), then connects with
@@ -374,7 +350,7 @@ DELETE FROM users WHERE email LIKE 'live-test-%@example.com';
 
 ### Chat
 
-`POST /api/matches/demo/chat {text}` runs these checks in order:
+`POST /api/matches/:id/chat {text}` runs these checks in order:
 
 1. Login (401).
 2. At most 5 messages per user in 10 seconds (429 with `Retry-After`).
@@ -482,7 +458,7 @@ statistic.
   icons with no libraries.
 - **Service worker** (`client/public/sw.js`):
   - It tries the network first and uses saved copies only when offline.
-  - It saves only the app's files and the scoreboard (`GET /api/matches/<id>`). Offline, the
+  - It saves only the app's files and the scoreboard (`GET /api/matches/:id`). Offline, the
     page shows the last scorecard with "Offline · 01:10", the time it was saved.
   - It never saves login, chat, predictions, Ask, the leaderboard or `GET /api/matches/:id/balls?since=<seq>`.
   - When it installs, it saves the page, its JS and CSS, the font and the scoreboard at once,
@@ -528,7 +504,65 @@ a fan watches for minutes, not a month. If needed, WebSocket compression (`perMe
 would cut this, at some CPU cost. A leaderboard message (about 1.3 KB) is sent only after an over that
 changed the top 20: at most about 0.2 GB a month per nonstop tab if someone scores every over.
 
-### Live test results
+## What breaks first at 100,000 fans
+
+Today the app runs on one free server (0.1 CPU, 512 MB), sized for about a hundred fans.
+
+1. **Memory and CPU on one server.** Each open WebSocket costs memory, and every ball is
+   written to every socket. 100,000 sockets won't fit in 512 MB, and 0.1 CPU can't write
+   40,000 messages a second.
+   - Fix: many servers behind a load balancer, each holding a share of the fans. The servers
+     already share balls (from the database) and chat (through NOTIFY), so this works; Redis
+     pub/sub would replace the 400 ms polling.
+2. **Bandwidth.** 100,000 fans × 480 bytes per ball, every 2.5 s, is about 19 MB a second.
+   Render's free 5 GB a month would last about 4 minutes (then the service is suspended).
+   - Fix: a paid plan or a CDN. Sending less also helps: compression, and short field names.
+3. **Chat grows much faster than balls.** A ball is one message to every fan. Chat is every
+   message to every fan, so the number of sends is messages × fans. 1,000 fans each chatting
+   once every 10 s is 100 messages a second × 100,000 fans = 10 million sends a second,
+   250 times the ball traffic. AI moderation (8 a minute) would also fall back to the
+   blocked-word check almost at once.
+   - Fix: chat rooms of a few hundred fans each, sending each room's messages together once a
+     second, and slow mode when busy.
+4. **Prediction rush.** Most fans predict just before an over starts, which means thousands
+   of inserts in a few seconds through a pool of 4 connections.
+   - Fix: a bigger pool, or a queue that saves them in groups. The leaderboard would read
+     precomputed ranks.
+5. **AI.** Free daily limits are about 90 calls per feature, and commentary reaches its token
+   limit first, after about 50 innings. Commentary already falls back to
+   templates and Ask to keywords, so the site keeps working without AI.
+
+None of these fixes is free, so they are not built. The free design instead keeps the site
+working and inside its limits for a demo-sized audience.
+
+## Assumptions
+
+- Format: 5 overs per innings, 2 innings per loop, a ball about every 2.5 s with no pauses.
+- Predictions: "3 points for the next one" is read as **either neighbouring bucket**
+  (`0-5` ↔ `6-10` ↔ `11+`). Predicting `0-5` when the over made `11+` scores 0.
+- Predictions: runs of an over include all extras. An over cut short by the end of the innings
+  is scored with the runs made; an over that is never bowled is void (0 points).
+- Leaderboard ties: points, then exact hits; fans equal on both share a rank.
+- Signup returns 201 (a new user was created); login returns 200.
+- Cricket: no run-outs, leg-byes, wides that run to the boundary, or super overs. No wicket can
+  fall on a free hit, and a free hit carries over a wide or no-ball. 5 bowlers bowl one over each.
+- `over` is 1-based (the first over is 1); the score shows overs as completed overs, e.g. `2.5`.
+- If the database is ever moved, the data and the `seq` value are copied so `seq` continues.
+- Ask the match needs no login (limited per IP). It answers only about the current loop's
+  bowled balls and the previous loop's result.
+- Chat needs a login. Moderation allows banter about teams and players; abuse of people is
+  blocked.
+
+## Live results
+
+### Latest deploy measurement
+
+27 Dec 2026, 50 browser-like fans on the old server during a deploy: 0 balls lost or
+repeated, bowling never paused (longest gap 2,673 ms), and each fan waited 8.1–9.4 s
+(median 9.0 s) once for a ball, until the browser's 10-second silence rule reconnected it.
+Details below.
+
+### Load tests
 
 Run from one Mac against the live site, with `npm run loadtest`. Times are arrival minus
 `bowledAt`; the Mac's clock was about 96 ms slow, so real times are about 96 ms longer than
@@ -584,54 +618,6 @@ and gets the missed balls, so nothing is lost, but each fan waits about 9 second
 deploy. A shorter silence limit (for example 6 s, still more than two balls) would cut that
 wait to about 5 s; we kept 10 s.
 
-## What breaks first at 100,000 fans
-
-Today the app runs on one free server (0.1 CPU, 512 MB), sized for about a hundred fans.
-
-1. **Memory and CPU on one server.** Each open WebSocket costs memory, and every ball is
-   written to every socket. 100,000 sockets won't fit in 512 MB, and 0.1 CPU can't write
-   40,000 messages a second.
-   - Fix: many servers behind a load balancer, each holding a share of the fans. The servers
-     already share balls (from the database) and chat (through NOTIFY), so this works; Redis
-     pub/sub would replace the 400 ms polling.
-2. **Bandwidth.** 100,000 fans × 480 bytes per ball, every 2.5 s, is about 19 MB a second.
-   Render's free 5 GB a month would last about 4 minutes (then the service is suspended).
-   - Fix: a paid plan or a CDN. Sending less also helps: compression, and short field names.
-3. **Chat grows much faster than balls.** A ball is one message to every fan. Chat is every
-   message to every fan, so the number of sends is messages × fans. 1,000 fans each chatting
-   once every 10 s is 100 messages a second × 100,000 fans = 10 million sends a second,
-   250 times the ball traffic. AI moderation (8 a minute) would also fall back to the
-   blocked-word check almost at once.
-   - Fix: chat rooms of a few hundred fans each, sending each room's messages together once a
-     second, and slow mode when busy.
-4. **Prediction rush.** Most fans predict just before an over starts, which means thousands
-   of inserts in a few seconds through a pool of 4 connections.
-   - Fix: a bigger pool, or a queue that saves them in groups. The leaderboard would read
-     precomputed ranks.
-5. **AI.** Free daily limits are about 90 calls per feature. Commentary already falls back to
-   templates and Ask to keywords, so the site keeps working without AI.
-
-None of these fixes is free, so they are not built. The free design instead keeps the site
-working and inside its limits for a demo-sized audience.
-
-## Assumptions
-
-- Format: 5 overs per innings, 2 innings per loop, a ball about every 2.5 s with no pauses.
-- Predictions: "3 points for the next one" is read as **either neighbouring bucket**
-  (`0-5` ↔ `6-10` ↔ `11+`). Predicting `0-5` when the over made `11+` scores 0.
-- Predictions: runs of an over include all extras. An over cut short by the end of the innings
-  is scored with the runs made; an over that is never bowled is void (0 points).
-- Leaderboard ties: points, then exact hits; fans equal on both share a rank.
-- Signup returns 201 (a new user was created); login returns 200.
-- Cricket: no run-outs, leg-byes, wides that run to the boundary, or super overs. No wicket can
-  fall on a free hit, and a free hit carries over a wide or no-ball. 5 bowlers bowl one over each.
-- `over` is 1-based (the first over is 1); the score shows overs as completed overs, e.g. `2.5`.
-- If the database is ever moved, the data and the `seq` value are copied so `seq` continues.
-- Ask the match needs no login (limited per IP). It answers only about the current loop's
-  bowled balls and the previous loop's result.
-- Chat needs a login. Moderation allows banter about teams and players; abuse of people is
-  blocked.
-
 ## Free-plan limits
 
 | Service | Free limit | Card |
@@ -640,3 +626,26 @@ working and inside its limits for a demo-sized audience.
 | Supabase Postgres | 500 MB, 5 GB egress, no backups, pauses after 1 week of inactivity | Not stated |
 | UptimeRobot | 50 monitors, 5-minute checks | No |
 | Groq (AI) | Per model, per minute and per day, e.g. 10 requests/min, 100/day, 8K tokens/min, 200K tokens/day for `qwen3.8-27b`; over the limit it answers 429 (no charge) | No |
+
+## AI usage log
+
+- **Claude (chat):** planning, stack advice, drafting `CLAUDE.md` and most of the prompts,
+  reviewing plans, writing `requireAdmin`, and independent testing that found 8 bugs.
+- **Claude Code:** wrote the code, tests and docs (every commit has a `Co-Authored-By: Claude` line).
+- **Groq, inside the app:** commentary (`openai/gpt-oss-120b`), choosing the Ask function
+  (`qwen/qwen3.8-27b`) and chat moderation (`openai/gpt-oss-20b`, backup
+  `openai/gpt-oss-safeguard-20b`). The automated tests use a fake AI, never Groq.
+- **My part:** chose free hosting; set up GitHub, Render, Supabase, UptimeRobot and Groq;
+  approved the plans; ran the app; rejected the dark design; asked for the laptop layout fix.
+
+The 4 most useful AI mistakes found, and how each was fixed:
+
+1. **Fans stopped getting balls after a deploy:** after a handover the old server stopped sending balls
+   to most of its fans (`simulator.match` was null). Now an error in commentary or for one fan
+   never stops balls for the others; a handover test with 5 fans checks it.
+2. **Invented detail:** the first AI-written templates mentioned things our data doesn't have
+   (covers, the rope, the keeper). Our code now rejects such words in every line.
+3. **False claims:** templates said things that can be false, like "gets off strike" on the last
+   ball of an over. They were rewritten, and a test checks 200 generated innings.
+4. **Blocked words:** the check blocked "we are tardy today" and missed "f u c k" and Hindi
+   script. It now joins only single spaced letters and has a Hindi list, with tests.
