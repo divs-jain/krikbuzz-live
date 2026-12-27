@@ -128,7 +128,7 @@ with **no pauses** between overs, innings or loops, so there is always a ball wi
   Never return the hash. Store emails in lowercase.
 - Roles are `fan` and `admin`, checked on the server. The token holds only the user id; the role
   is read from the database on every request.
-- `requireAdmin` is written by the user, not by Claude. Review it when asked.
+- `requireAdmin` was written by Claude (chat), not by Claude Code. Review it when asked.
 - Signup always creates a `fan` and ignores any `role` sent by the user. Create the admin with a seed script.
 
 ### Predictions

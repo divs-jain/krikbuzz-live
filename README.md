@@ -20,8 +20,8 @@ These accounts are public on purpose, for trying the app. Don't reuse these pass
 
 | Role | Email | Password |
 |---|---|---|
-| fan | `demo.fan@example.com` | `<FAN PASSWORD>` |
-| admin | `demo.admin@example.com` | `<ADMIN PASSWORD>` |
+| fan | `f1@k.com` | `f1f1f1f1` |
+| admin | `admin@kbz.com` | `admin123` |
 
 ## Feature status
 
