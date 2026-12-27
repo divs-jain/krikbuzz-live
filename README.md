@@ -495,6 +495,30 @@ the free Render server (or its proxy) is the most likely place. We did not add a
 because it would delay the held balls of replaying fans even more. Instead we send less: only
 10 loops are kept, so a `since=0` replay is about 290 KB.
 
+### Fans on the old server during a deploy (27 Dec 2026)
+
+When we deploy, Render starts the new server, our new server takes over the bowling (the
+handover), Render moves new connections to it, and then stops the old server. Measured with
+50 fans that behave like the browser, connected to the old server before a deploy:
+
+| What | Result |
+|---|---|
+| Balls lost or repeated | 0 |
+| Bowling during the deploy | no pause (longest gap between balls 2,673 ms) |
+| Last ball the old server delivered | the one bowled just before the handover |
+| How fans left the old server | 24 by the browser's "10 s without a message" rule, 26 because the connection dropped (code 1006), all within 0.5 s of each other |
+| Fans that received `{"type":"restarting"}` | 0 of 50 |
+| Longest wait for one ball, per fan | 8.1–9.4 s (median 9.0 s) |
+| Longest time with no new ball, per fan | 10.6–11.9 s (normally 2.5 s) |
+
+On Render, the old server's connections stop receiving anything at the moment of the switch,
+before our shutdown code runs, so neither the `restarting` message nor the 1012 close reaches
+fans there. (Both work locally and in the tests, and help on hosts that pass them on.) What
+brings fans back is the browser's 10-second silence rule: it reconnects with its last `seq`
+and gets the missed balls, so nothing is lost, but each fan waits about 9 seconds once per
+deploy. A shorter silence limit (for example 6 s, still more than two balls) would cut that
+wait to about 5 s; we kept 10 s.
+
 ## What breaks first at 100,000 fans
 
 Today the app runs on one free server (0.1 CPU, 512 MB), sized for about a hundred fans.
