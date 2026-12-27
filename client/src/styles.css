@@ -544,6 +544,11 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .person-stat strong { color: var(--text); font-weight: 700; }
 .person-role { font-size: 0.75rem; font-weight: 600; color: var(--text-2); flex-shrink: 0; }
 .score-side { gap: var(--space-1); max-width: 560px; }
+/* Loading: each block reserves the height it has once loaded (measured on phones), so the
+   page doesn't jump when the score arrives (layout shift). */
+.score-header.is-loading .score-main { min-height: 183px; }
+.score-header.is-loading .score-side { min-height: 152px; }
+.skeleton.side-card { display: block; width: 100%; height: 152px; margin: 0; border-radius: var(--radius-l); }
 .bowler-line { border-top: 1px solid var(--border); padding-top: var(--space-2); margin-top: var(--space-1); }
 .over-strip { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-top: var(--space-2); min-width: 0; }
 .over-label { font-size: 0.8rem; color: var(--text-2); font-weight: 600; white-space: nowrap; }
@@ -1013,6 +1018,9 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
     padding: var(--space-3) var(--space-5);
   }
   .score-side .person { min-height: 28px; }
+  .score-header.is-loading .score-main { min-height: 119px; }
+  .score-header.is-loading .score-side { min-height: 124px; display: block; padding: 0; background: none; box-shadow: none; }
+  .skeleton.side-card { height: 124px; }
   .bowler-line { grid-column: 1 / -1; padding-top: 6px; margin-top: 0; }
   .over-strip { grid-column: 1 / -1; margin-top: 0; flex-wrap: nowrap; gap: var(--space-3); min-width: 0; }
   .over-strip .chips { flex-wrap: nowrap; gap: 4px; min-width: 0; overflow: hidden; }

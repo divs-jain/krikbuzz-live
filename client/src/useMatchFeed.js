@@ -46,6 +46,7 @@ export function useMatchFeed(matchId) {
     let attempt = 0; // failed tries in a row, for the waiting time
     let needsReload = true; // load the scoreboard (again) before connecting
     let lastMessageAt = 0;
+    let gaveUp = false; // true after an "error" message: never reconnect
 
     // What we know about the match; the scoreboard is rebuilt from these.
     let match = null;
@@ -86,7 +87,7 @@ export function useMatchFeed(matchId) {
 
     // Load if needed, then open the WebSocket.
     async function open() {
-      if (stopped) return;
+      if (stopped || gaveUp) return;
       if (needsReload) {
         try {
           await loadScoreboard();
@@ -138,6 +139,18 @@ export function useMatchFeed(matchId) {
           setChat((old) => [...old.slice(-99), message]);
         } else if (message.type === 'leaderboard') {
           setLeaderboard(message.top);
+        } else if (message.type === 'restarting') {
+          // The server is shutting down (a deploy). Some proxies (Render's) never pass on the
+          // close that follows, so don't wait for it: reconnect now, after a small random delay
+          // so that all fans don't arrive at the new server in the same millisecond.
+          dropSocket();
+          setStatus('reconnecting');
+          clearTimeout(retryTimer);
+          attempt = 0;
+          retryTimer = setTimeout(open, 200 + Math.random() * 800);
+        } else if (message.type === 'error') {
+          // Our request is wrong (unknown match, bad since): trying again would not help.
+          stopWithError(message.error === 'Match not found' ? 'This match does not exist.' : 'Could not follow this match.');
         }
       };
 
@@ -146,12 +159,20 @@ export function useMatchFeed(matchId) {
         socket = null;
         // 4400 / 4404: our request is wrong; trying again would not help.
         if (event.code === 4400 || event.code === 4404) {
-          setStatus('error');
-          setError(event.reason === 'Match not found' ? 'This match does not exist.' : 'Could not follow this match.');
+          stopWithError(event.reason === 'Match not found' ? 'This match does not exist.' : 'Could not follow this match.');
           return;
         }
         retryLater();
       };
+    }
+
+    // A wrong request: show the error and never try again for this page.
+    function stopWithError(text) {
+      dropSocket();
+      clearTimeout(retryTimer);
+      gaveUp = true;
+      setStatus('error');
+      setError(text);
     }
 
     // Stop using the current socket without waiting for it to close properly.
@@ -167,7 +188,7 @@ export function useMatchFeed(matchId) {
     // Wait a random time up to 1 s, 2 s, 4 s ... 30 s, then try again. The random part
     // ("jitter") spreads out thousands of fans who all lost the same server at once.
     function retryLater(newStatus = 'reconnecting') {
-      if (stopped) return;
+      if (stopped || gaveUp) return;
       setStatus(newStatus);
       clearTimeout(retryTimer);
       const wait = Math.random() * Math.min(MAX_RETRY_MS, 1000 * 2 ** attempt);
@@ -190,7 +211,7 @@ export function useMatchFeed(matchId) {
 
     // The network came back: try at once instead of waiting.
     function handleOnline() {
-      if (socket || stopped) return;
+      if (socket || stopped || gaveUp) return;
       clearTimeout(retryTimer);
       attempt = 0;
       open();

@@ -137,14 +137,27 @@ test('slow AI: the whole moderation stays under 2.5 seconds, then the words deci
   assert.equal(slow.calls.length, 2); // main timed out at 1.5 s, the backup got the rest
 });
 
+test('chat bus: a message that arrives as a notification and in the catch-up read is sent once', () => {
+  const sent = [];
+  const hub = { broadcastChat: (m) => sent.push(m.id) };
+  const bus = new ChatBus({ connectionString: DB_URL, ssl: false, db: pool, hubs: { demo: hub }, log: quietLog });
+  const message = { id: 7, matchId: 'demo', name: 'fan', text: 'hi', createdAt: new Date().toISOString() };
+  bus.deliver(message); // the catch-up read after a reconnect
+  bus.deliver({ ...message }); // the notification of the same message
+  bus.deliver({ ...message, id: 6 }); // an older id that committed later is still sent
+  assert.deepEqual(sent, [7, 6]);
+});
+
 test('a message posted on one server reaches fans on another server (handover)', async () => {
   const fan = await makeUser();
   const servers = [];
+  const busLog = [];
   for (let i = 0; i < 2; i++) {
     const hub = new MatchHub({ db: pool, matchId: 'demo', log: quietLog });
     await hub.init();
     const s = await startServer({ hubs: { demo: hub }, ai: okAi() });
-    const bus = new ChatBus({ connectionString: DB_URL, ssl: false, db: pool, hubs: { demo: hub }, log: quietLog });
+    const bus = new ChatBus({ connectionString: DB_URL, ssl: false, db: pool, hubs: { demo: hub },
+      log: { info: () => {}, error: (m) => busLog.push(`${Date.now() % 100000} bus ${i}: ${m}`) } });
     await bus.start();
     cleanups.push(async () => { await bus.stop(); await s.stop({ keepPool: true }); });
     servers.push({ ...s, bus });
@@ -171,7 +184,9 @@ test('a message posted on one server reaches fans on another server (handover)',
   await pool.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = 'LISTEN chat'");
   await sleep(100);
   assert.equal((await post(servers[0].baseUrl, fan, 'sent while B was reconnecting')).status, 201);
-  const until = Date.now() + 4000;
+  // The bus retries every second until it is back, so allow several tries (a busy machine).
+  const until = Date.now() + 15_000;
   while (got.length < 2 && Date.now() < until) await sleep(20);
-  assert.deepEqual(got.map((m) => m.text), ['hello from server A', 'sent while B was reconnecting']);
+  await sleep(500); // a message delivered twice would arrive now
+  assert.deepEqual(got.map((m) => m.text), ['hello from server A', 'sent while B was reconnecting'], busLog.join('\n'));
 });

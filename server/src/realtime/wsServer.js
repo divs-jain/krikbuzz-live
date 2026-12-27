@@ -66,7 +66,12 @@ export function attachWebSocket(server, { hubs, pingMs = 30_000, maxPayload = 10
   // On shutdown: tell every fan we are restarting, so its browser reconnects (to the new server).
   function close() {
     clearInterval(pinger);
-    for (const socket of wss.clients) socket.close(CLOSE_RESTARTING, 'Server restarting');
+    // A normal message first: Render's proxy does not pass on our close, but it does pass on
+    // messages. The browser reconnects as soon as it reads "restarting".
+    for (const socket of wss.clients) {
+      if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: 'restarting' }));
+      socket.close(CLOSE_RESTARTING, 'Server restarting');
+    }
     return new Promise((resolve) => wss.close(() => resolve()));
   }
 

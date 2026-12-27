@@ -155,6 +155,8 @@ test('bad since and unknown match are refused with their own close codes', async
   const fan = connectFan(wsUrl, 'matchId=nope&since=0');
   await waitFor(() => fan.closed !== null);
   assert.equal(fan.closed, 4404);
+  // A normal message comes first, for proxies that don't pass on the close (Render).
+  assert.deepEqual(fan.messages.map(({ type, error }) => ({ type, error })), [{ type: 'error', error: 'Match not found' }]);
 });
 
 test('since=0 with 2,600 stored balls while balls keep coming: all of them, once, in order', async () => {
@@ -399,9 +401,12 @@ test('shutdown closes fans with 1012, and big incoming messages are refused (100
 
   const fan = connectFan(server.wsUrl, 'matchId=demo');
   await waitFor(() => fan.messages.length >= 1);
+  const before = fan.messages.length;
   await server.realtime.close();
   await waitFor(() => fan.closed !== null);
   assert.equal(fan.closed, 1012);
+  // "restarting" comes before the close, so the browser can reconnect even if the close is lost.
+  assert.deepEqual(fan.messages.slice(before).map((m) => m.type), ['restarting']);
 });
 
 test('the browser rebuilds exactly the server scoreboard from loopBalls plus new balls', async () => {

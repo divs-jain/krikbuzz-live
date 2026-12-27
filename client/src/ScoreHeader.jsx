@@ -37,7 +37,7 @@ export default function ScoreHeader({ view, status, error, offlineSavedAt, onRet
 
   if (!view) {
     return (
-      <header className="score-header" aria-label="Score" ref={ref}>
+      <header className={`score-header${error ? '' : ' is-loading'}`} aria-label="Score" ref={ref}>
         <div className="score-inner">
           {error ? (
             <div className="alert" role="alert">
@@ -45,11 +45,18 @@ export default function ScoreHeader({ view, status, error, offlineSavedAt, onRet
               <button type="button" className="btn btn-secondary btn-small" onClick={onRetry}>Try again</button>
             </div>
           ) : (
-            <div aria-busy="true" aria-label="Loading the score">
-              <span className="skeleton w-60" />
-              <span className="skeleton huge w-40" />
-              <span className="skeleton w-80" />
-            </div>
+            // The same two blocks as the loaded header, each as tall as it will be (see
+            // .is-loading in styles.css), so nothing below jumps when the score arrives.
+            <>
+              <div className="score-main" aria-busy="true" aria-label="Loading the score">
+                <span className="skeleton w-60" />
+                <span className="skeleton huge w-40" />
+                <span className="skeleton w-80" />
+              </div>
+              <div className="score-side" aria-hidden="true">
+                <span className="skeleton side-card" />
+              </div>
+            </>
           )}
         </div>
       </header>

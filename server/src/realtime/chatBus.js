@@ -14,6 +14,9 @@ export class ChatBus {
     Object.assign(this, { connectionString, ssl, db, hubs, log, retryMs });
     this.client = null;
     this.lastId = 0; // the newest message id seen
+    // Ids delivered lately. After a reconnect, a message that commits between our LISTEN and
+    // the catch-up read arrives twice (as a notification and in the read): send it once.
+    this.recentIds = new Set();
     this.stopped = false;
     this.retryTimer = null;
   }
@@ -51,6 +54,9 @@ export class ChatBus {
   }
 
   deliver(message) {
+    if (this.recentIds.has(message.id)) return;
+    this.recentIds.add(message.id);
+    if (this.recentIds.size > 500) this.recentIds.delete(this.recentIds.values().next().value); // the oldest
     if (message.id > this.lastId) this.lastId = message.id;
     this.hubs[message.matchId]?.broadcastChat(message);
   }
